@@ -35,21 +35,32 @@ jobs:
             { grep -E "^e: " build.log; awk '/What went wrong/{f=1} /\* Try:/{f=0} f' build.log; grep -iE "^ERROR:|AAPT: error" build.log; } | grep -v "^\s*$" | head -45 | while IFS= read -r l; do echo "::error::$l"; done
             exit 1
           fi
-          VER=$(grep "^adasVersion=" gradle.properties | cut -d= -f2)
+          V=$(grep "^adasVersion=" gradle.properties | cut -d= -f2)
+          BETA=$(grep "^adasBeta=" gradle.properties | cut -d= -f2)
+          BASE=$(grep "^betaBase=" gradle.properties | cut -d= -f2)
+          if [ "$BETA" = "true" ]; then VER="$V-beta$((BUILD_NUMBER - BASE))"; PRE="--prerelease"; else VER="$V"; PRE="--latest"; fi
           echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "PRE=$PRE" >> "$GITHUB_ENV"
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/CarOS-ADAS-$VER.${BUILD_NUMBER}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/CarOS-ADAS-$VER.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: CarOS-ADAS-apk
           path: out/*.apk
 
+      # stare wydanie ze złym numerem (v1.2) – usuwane jednorazowo
+      - name: Remove old releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release delete v1.2 --cleanup-tag -y || true
+
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "v${VER}.${BUILD_NUMBER}" out/*.apk \
-            --title "CAR OS ADAS ${VER}.${BUILD_NUMBER}" \
-            --notes "Build ${BUILD_NUMBER}" \
-            --latest
+          git log -1 --pretty='%B' | grep -vE '^(Co-Authored-By|Claude-Session|https://claude\.ai)' > notes.md
+          printf '\n<!-- code:%s -->\n' "$BUILD_NUMBER" >> notes.md
+          gh release create "v${VER}" out/*.apk \
+            --title "CAR OS ADAS ${VER}" \
+            --notes-file notes.md $PRE

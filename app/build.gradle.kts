@@ -4,7 +4,10 @@ plugins {
 }
 
 val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-val adasVersion = (project.findProperty("adasVersion") as String?) ?: "1"
+// wersja: adasVersion (gradle.properties); beta: "0.1-betaN", N = numer builda - betaBase
+val adasVersion = (project.findProperty("adasVersion") as String?) ?: "0.1"
+val adasBeta = (project.findProperty("adasBeta") as String?) == "true"
+val betaBase = (project.findProperty("betaBase") as String?)?.toIntOrNull() ?: 0
 
 android {
     namespace = "pl.mati.caros.adas"
@@ -15,7 +18,8 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = buildNumber
-        versionName = "$adasVersion.$buildNumber"
+        versionName = if (adasBeta) "$adasVersion-beta${buildNumber - betaBase}" else adasVersion
+        buildConfigField("String", "UPDATE_REPO", "\"matixpompayt/Caros-adas\"")
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -43,6 +47,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 
+    buildFeatures { buildConfig = true }
+
     // model musi być nieskompresowany, żeby dało się go zmapować w pamięci
     androidResources { noCompress += "tflite" }
 
@@ -62,6 +68,10 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.6.1")
     // kamera USB (UVC) – Maven Central
     implementation("com.herohan:UVCAndroid:1.0.13")
+    // kamera telefonu
+    implementation("androidx.camera:camera-camera2:1.3.4")
+    implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.camera:camera-view:1.3.4")
     // TensorFlow Lite – detekcja aut / pieszych
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
 }

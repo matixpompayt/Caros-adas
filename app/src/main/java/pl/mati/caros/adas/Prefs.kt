@@ -36,6 +36,12 @@ class Prefs(ctx: Context) {
     var stopGo by b("stopGo", true)
     var voice by b("voice", true)
     var showDebug by b("debug", false)
+    var autoUpdate by b("autoUpdate", true)
+
+    /** źródło obrazu: "auto" (USB gdy podłączona, inaczej telefon), "usb", "phone" */
+    var source: String
+        get() = sp.getString("source", "auto") ?: "auto"
+        set(v) { sp.edit().putString("source", v).apply() }
 
     var accent: Int
         get() = sp.getInt("accent", Ui.DEFAULT_ACCENT)

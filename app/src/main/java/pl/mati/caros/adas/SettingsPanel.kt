@@ -30,6 +30,13 @@ class SettingsPanel(
         setPadding(px(20), px(18), px(20), px(24))
     }
     private val tinted = ArrayList<View>()
+    private val choices = ArrayList<() -> Unit>()
+
+    private val updStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); typeface = Ui.BODY }
+    private val updBar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; visibility = View.GONE }
+    private val updMain = button(ctx, primary = true)
+    private val updSecond = button(ctx, primary = false).apply { visibility = View.GONE }
+    private val updListener: (UpdateManager.State) -> Unit = { renderUpdate(it) }
 
     init {
         isVerticalScrollBarEnabled = false
@@ -49,6 +56,9 @@ class SettingsPanel(
         }, LinearLayout.LayoutParams(-2, px(44)))
         col.addView(top)
 
+        section("Obraz z kamery", "Auto: kamera USB, gdy jest podłączona – inaczej tylna kamera telefonu.") {
+            choice(it, listOf("auto" to "Auto", "usb" to "Kamera USB", "phone" to "Telefon"), { p.source }, { v -> p.source = v })
+        }
         section("Kalibracja kamery", "Na prostej, auto na środku pasa: ustaw tak, żeby prowadnice (pas 3,5 m i 5/10/20/30 m) pokryły się z drogą.") {
             slider(it, "Horyzont", p::horizon, 0.25f, 0.75f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
             slider(it, "Początek maski", p::bonnet, 0.55f, 1.0f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
@@ -69,12 +79,61 @@ class SettingsPanel(
             toggle(it, "Komunikaty głosowe", p::voice)
             toggle(it, "Tryb diagnostyczny", p::showDebug)
         }
+        section("Aktualizacje", null) { card ->
+            card.addView(TextView(context).apply {
+                text = "CAR OS ADAS ${UpdateManager.currentVersion}"; typeface = Ui.NUM; setTextColor(Ui.TEXT)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f); setPadding(0, px(6), 0, 0)
+            })
+            card.addView(updStatus, LinearLayout.LayoutParams(-1, -2))
+            card.addView(updBar, LinearLayout.LayoutParams(-1, px(6)).apply { topMargin = px(8) })
+            val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+            row.addView(updMain, LinearLayout.LayoutParams(0, px(48), 1f))
+            row.addView(updSecond, LinearLayout.LayoutParams(-2, px(48)).apply { leftMargin = px(10) })
+            card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
+            toggle(card, "Sprawdzaj automatycznie", p::autoUpdate)
+        }
+        UpdateManager.addListener(updListener)
         applyAccent()
+    }
+
+    fun release() { UpdateManager.removeListener(updListener) }
+
+    private fun renderUpdate(s: UpdateManager.State) {
+        val ctx = context
+        updBar.visibility = View.GONE
+        updSecond.visibility = View.GONE
+        updMain.isEnabled = true
+        when (s) {
+            is UpdateManager.State.Idle -> { updStatus.text = "Kanał: GitHub Releases"; updMain.text = "Sprawdź aktualizacje"; updMain.setOnClickListener { UpdateManager.check() } }
+            is UpdateManager.State.Checking -> { updStatus.text = "Sprawdzam…"; updMain.text = "Sprawdzam…"; updMain.isEnabled = false }
+            is UpdateManager.State.UpToDate -> { updStatus.text = "Masz najnowszą wersję"; updMain.text = "Sprawdź ponownie"; updMain.setOnClickListener { UpdateManager.check() } }
+            is UpdateManager.State.Error -> { updStatus.text = s.message; updMain.text = "Spróbuj ponownie"; updMain.setOnClickListener { UpdateManager.check() } }
+            is UpdateManager.State.Available -> {
+                val mb = if (s.r.sizeBytes > 0) String.format(" · %.1f MB", s.r.sizeBytes / 1048576f).replace('.', ',') else ""
+                updStatus.text = "Dostępna ${s.r.name}$mb" + (if (s.r.notes.isNotBlank()) "\n" + s.r.notes.take(300) else "")
+                updMain.text = "Pobierz i zainstaluj"; updMain.setOnClickListener { UpdateManager.download(ctx) }
+            }
+            is UpdateManager.State.Downloading -> {
+                updStatus.text = "Pobieranie ${s.r.name}… ${(s.progress * 100).roundToInt()}%"
+                updBar.visibility = View.VISIBLE; updBar.progress = (s.progress * 1000).roundToInt()
+                updMain.text = "Pobieranie…"; updMain.isEnabled = false
+                updSecond.visibility = View.VISIBLE; updSecond.text = "Anuluj"; updSecond.setOnClickListener { UpdateManager.cancel() }
+            }
+            is UpdateManager.State.Ready -> {
+                updStatus.text = "Pobrano ${s.r.name} – gotowa do instalacji"
+                updMain.text = "Zainstaluj"; updMain.setOnClickListener { UpdateManager.install(ctx) }
+            }
+        }
     }
 
     /** po zmianie akcentu z CAR OS */
     fun applyAccent() {
         val a = Ui.accent
+        updBar.progressTintList = ColorStateList.valueOf(a)
+        updBar.progressBackgroundTintList = ColorStateList.valueOf(Ui.TRACK)
+        updMain.background = round(a, 24f, null); updMain.setTextColor(Ui.BG)
+        updSecond.background = round(Ui.alpha(a, 0.16f), 24f, null); updSecond.setTextColor(a)
+        choices.forEach { it() }
         val acc = ColorStateList.valueOf(a)
         for (v in tinted) when (v) {
             is SeekBar -> { v.progressTintList = acc; v.thumbTintList = acc; v.progressBackgroundTintList = ColorStateList.valueOf(Ui.TRACK) }
@@ -145,6 +204,33 @@ class SettingsPanel(
         }
         tinted += sw
         parent.addView(sw, LinearLayout.LayoutParams(-1, px(56)))
+    }
+
+    private fun choice(parent: LinearLayout, opts: List<Pair<String, String>>, get: () -> String, put: (String) -> Unit) {
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(10), 0, px(4)) }
+        val views = opts.map { (key, label) ->
+            TextView(context).apply {
+                text = label; typeface = Ui.MEDIUM; gravity = Gravity.CENTER
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setOnClickListener { put(key); choices.forEach { it() }; onChange() }
+            }.also { row.addView(it, LinearLayout.LayoutParams(0, px(44), 1f).apply { if (key != opts.first().first) leftMargin = px(8) }) } to key
+        }
+        choices += {
+            val cur = get()
+            for ((v, key) in views) {
+                val on = key == cur
+                v.background = round(if (on) Ui.alpha(Ui.accent, 0.18f) else Ui.TRACK, 22f, if (on) Ui.accent else null)
+                v.setTextColor(if (on) Ui.accent else Ui.TEXT2)
+            }
+        }
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun button(ctx: Context, primary: Boolean) = TextView(ctx).apply {
+        typeface = Ui.MEDIUM; gravity = Gravity.CENTER
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        setPadding(px(20), 0, px(20), 0)
+        if (!primary) setTextColor(Ui.accent)
     }
 
     private fun round(color: Int, r: Float, border: Int?) = GradientDrawable().apply {

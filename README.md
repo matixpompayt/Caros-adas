@@ -10,6 +10,14 @@ Asystent kierowcy dla radia Android (TopWay TS / Junsun, Android 10) z kamerą U
 
 Tylko ostrzega (dźwięk + obraz). Nie zastępuje uwagi kierowcy.
 
+## Źródło obrazu
+⚙ → Obraz z kamery: **Auto** (kamera USB, gdy podłączona, inaczej tylna kamera telefonu), **Kamera USB**, **Telefon**.
+
+## Wersje i aktualizacje
+Wersja `0.1-betaN` – N rośnie z każdym buildem (`gradle.properties`: `adasVersion`, `adasBeta`, `betaBase`).
+Każdy push na `main` = nowe wydanie (prerelease) w GitHub Releases. Aplikacja sprawdza je sama (⚙ → Aktualizacje),
+pobiera APK i uruchamia instalator – jak CAR OS. Nowa wersja główna: zmień `adasVersion` i ustaw `betaBase` na numer ostatniego builda.
+
 ## Budowanie
 GitHub Actions: push na `main` → model pobierany przez `tools/get_model.sh` → APK w Releases.
 Lokalnie (Android Studio): najpierw `bash tools/get_model.sh`.

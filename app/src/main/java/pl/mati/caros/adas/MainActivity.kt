@@ -19,6 +19,8 @@ import android.hardware.usb.UsbDevice
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.ImageProxy
+import androidx.camera.view.PreviewView
 import com.herohan.uvcapp.CameraException
 import com.herohan.uvcapp.CameraHelper
 import com.herohan.uvcapp.ICameraHelper
@@ -40,7 +42,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panel: SettingsPanel
     private lateinit var gear: GearButton
     private lateinit var surface: SurfaceView
+    private lateinit var previewView: PreviewView
+    private lateinit var phone: PhoneCamera
     private var camHelper: ICameraHelper? = null
+    /** aktywne źródło: "usb", "phone" albo "" */
+    @Volatile private var active = ""
+    private var startedSource = ""
     @Volatile private var frameW = FRAME_W
     @Volatile private var frameH = FRAME_H
 
@@ -73,8 +80,15 @@ class MainActivity : AppCompatActivity() {
             override fun surfaceDestroyed(h: SurfaceHolder) { camHelper?.removeSurface(h.surface) }
         })
         camContainer.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        previewView = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            visibility = View.GONE
+        }
+        camContainer.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        phone = PhoneCamera(this, previewView) { onPhoneFrame(it) }
 
-        overlay = OverlayView(this).apply { showDebug = prefs.showDebug; status = "Podłącz kamerę USB…" }
+        overlay = OverlayView(this).apply { showDebug = prefs.showDebug; status = "Szukam kamery…" }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
 
         val dp = resources.displayMetrics.density
@@ -107,6 +121,7 @@ class MainActivity : AppCompatActivity() {
         overlay.calibCam = prefs.cam(FRAME_W, FRAME_H)
         alerts.voice = prefs.voice
         updateFeatures()
+        if (prefs.source != startedSource && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() }
         overlay.invalidate()
     }
 
@@ -136,6 +151,17 @@ class MainActivity : AppCompatActivity() {
             d.error?.let { e -> runOnUiThread { overlay.status = e; overlay.invalidate() } }
         }
         askPermissions()
+        UpdateManager.addListener(updateListener)
+        if (prefs.autoUpdate) UpdateManager.check(silent = true)
+    }
+
+    private val updateListener: (UpdateManager.State) -> Unit = { s ->
+        overlay.notice = when (s) {
+            is UpdateManager.State.Available -> "Aktualizacja ${s.r.name} – ⚙"
+            is UpdateManager.State.Ready -> "Aktualizacja ${s.r.name} gotowa – ⚙"
+            else -> ""
+        }
+        overlay.invalidate()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -174,6 +200,8 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         alerts.release()
+        panel.release()
+        UpdateManager.removeListener(updateListener)
         worker.execute { detector?.close() }
         worker.shutdown()
     }
@@ -196,15 +224,67 @@ class MainActivity : AppCompatActivity() {
     // ------------------------------------------------------------ kamera
 
     private fun startCamera() {
-        if (camHelper != null) return
-        camHelper = CameraHelper().apply { setStateCallback(stateCallback) }
-        // kamera już podłączona -> od razu
-        camHelper?.deviceList?.firstOrNull()?.let { camHelper?.selectDevice(it) }
+        if (startedSource.isNotEmpty()) return
+        val src = prefs.source
+        startedSource = src
+        if (src != "phone") {
+            camHelper = CameraHelper().apply { setStateCallback(stateCallback) }
+            val dev = camHelper?.deviceList?.firstOrNull()
+            if (dev != null) { camHelper?.selectDevice(dev); return }
+        }
+        if (src == "usb") setStatus("Podłącz kamerę USB…") else usePhone()
     }
 
     private fun stopCamera() {
+        phone.stop()
         camHelper?.release()
         camHelper = null
+        active = ""
+        startedSource = ""
+    }
+
+    private fun usePhone() {
+        if (phone.running) return
+        active = "phone"
+        engine.reset(); lanes.reset()
+        surface.visibility = View.GONE
+        previewView.visibility = View.VISIBLE
+        overlay.fillCrop = true
+        setStatus(detector?.error ?: "")
+        phone.start { e -> runOnUiThread { setStatus("Kamera telefonu: $e") } }
+    }
+
+    private fun useUsbView() {
+        phone.stop()
+        active = "usb"
+        engine.reset(); lanes.reset()
+        previewView.visibility = View.GONE
+        surface.visibility = View.VISIBLE
+        overlay.fillCrop = false
+    }
+
+    private fun setStatus(s: String) {
+        overlay.status = s
+        overlay.invalidate()
+    }
+
+    /** klatka z telefonu (CameraX) – ten sam tor analizy co USB */
+    private fun onPhoneFrame(img: ImageProxy) {
+        try {
+            if (active != "phone") return
+            if (!busy.compareAndSet(false, true)) return
+            try {
+                val w = img.width and 1.inv(); val h = img.height and 1.inv()
+                val need = w * h * 3 / 2
+                if (buf.size != need) buf = ByteArray(need)
+                PhoneCamera.toNv21(img, buf)
+                worker.execute { process(buf, w, h) }
+            } catch (e: Throwable) {
+                busy.set(false)
+            }
+        } finally {
+            img.close()
+        }
     }
 
     private val stateCallback = object : ICameraHelper.StateCallback {
@@ -214,32 +294,41 @@ class MainActivity : AppCompatActivity() {
 
         override fun onCameraOpen(device: UsbDevice) {
             val h = camHelper ?: return
+            runOnUiThread { useUsbView() }
             h.startPreview()
             h.previewSize?.let { frameW = it.width; frameH = it.height }
             h.addSurface(surface.holder.surface, false)
             h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
             engine.reset(); lanes.reset()
-            runOnUiThread { overlay.status = detector?.error ?: ""; overlay.invalidate() }
+            runOnUiThread { setStatus(detector?.error ?: "") }
         }
 
         override fun onCameraClose(device: UsbDevice) {
             camHelper?.removeSurface(surface.holder.surface)
-            runOnUiThread { overlay.status = "Kamera odłączona"; overlay.frame = null; overlay.invalidate() }
+            runOnUiThread { if (active == "usb") { overlay.frame = null; setStatus("Kamera USB odłączona") } }
         }
 
         override fun onDeviceClose(device: UsbDevice) {}
         override fun onDetach(device: UsbDevice) {
-            runOnUiThread { overlay.status = "Podłącz kamerę USB…"; overlay.frame = null; overlay.invalidate() }
+            runOnUiThread {
+                if (active != "usb") return@runOnUiThread
+                active = ""; overlay.frame = null
+                if (prefs.source == "auto") usePhone() else setStatus("Podłącz kamerę USB…")
+            }
         }
         override fun onCancel(device: UsbDevice) {
-            runOnUiThread { overlay.status = "Brak zgody na kamerę USB"; overlay.invalidate() }
+            runOnUiThread { if (prefs.source == "auto") usePhone() else setStatus("Brak zgody na kamerę USB") }
         }
         override fun onError(device: UsbDevice?, e: CameraException?) {
-            runOnUiThread { overlay.status = "Błąd kamery: ${e?.message ?: "?"}"; overlay.frame = null; overlay.invalidate() }
+            runOnUiThread {
+                overlay.frame = null
+                if (prefs.source == "auto") usePhone() else setStatus("Błąd kamery USB: ${e?.message ?: "?"}")
+            }
         }
     }
 
     private val frameCallback = IFrameCallback { frame ->
+        if (active != "usb") return@IFrameCallback
         val w = frameW; val h = frameH
         val need = w * h * 3 / 2
         if (frame.remaining() < need) return@IFrameCallback

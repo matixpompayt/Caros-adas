@@ -40,6 +40,12 @@ class OverlayView(ctx: Context) : View(ctx) {
     var status = ""
     /** chipy funkcji w karcie prędkości: nazwa -> włączona */
     var features: List<Pair<String, Boolean>> = emptyList()
+    /** true: obraz wypełnia ekran z przycięciem (podgląd telefonu), false: rozciągnięty (USB) */
+    var fillCrop = false
+    /** komunikat w prawym górnym rogu (np. dostępna aktualizacja) */
+    var notice = ""
+    private var ox = 0f
+    private var oy = 0f
 
     private val dp = resources.displayMetrics.density
     private val sp = resources.displayMetrics.scaledDensity
@@ -57,13 +63,20 @@ class OverlayView(ctx: Context) : View(ctx) {
         val f = frame
         val cam = f?.cam ?: calibCam
         if (cam != null) {
-            val sx = width / cam.w.toFloat()
-            val sy = height / cam.h.toFloat()
+            var sx = width / cam.w.toFloat()
+            var sy = height / cam.h.toFloat()
+            if (fillCrop) { val k = maxOf(sx, sy); sx = k; sy = k }
+            ox = (width - cam.w * sx) / 2f
+            oy = (height - cam.h * sy) / 2f
             if (f != null) drawScene(c, f, sx, sy)
             if (calibration) drawCalibration(c, cam, sx, sy)
         }
         drawSpeedCard(c, f)
         if (status.isNotEmpty()) pill(c, status, 24 * dp, 24 * dp, Ui.MUTED, 15f)
+        if (notice.isNotEmpty()) {
+            tx.typeface = Ui.NUM; tx.textSize = 15 * sp
+            pill(c, notice, width - 24 * dp - tx.measureText(notice) - 24 * dp, 24 * dp, Ui.accent, 15f)
+        }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
     }
@@ -81,8 +94,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         if (l != null && r != null) {
             path.reset()
             val zs = zRange(l, r)
-            zs.forEachIndexed { i, z -> val p = cam.toImage(l.xAt(z), z); if (i == 0) path.moveTo(p.x * sx, p.y * sy) else path.lineTo(p.x * sx, p.y * sy) }
-            zs.reversed().forEach { z -> val p = cam.toImage(r.xAt(z), z); path.lineTo(p.x * sx, p.y * sy) }
+            zs.forEachIndexed { i, z -> val p = cam.toImage(l.xAt(z), z); if (i == 0) path.moveTo((ox + p.x * sx), (oy + p.y * sy)) else path.lineTo((ox + p.x * sx), (oy + p.y * sy)) }
+            zs.reversed().forEach { z -> val p = cam.toImage(r.xAt(z), z); path.lineTo((ox + p.x * sx), (oy + p.y * sy)) }
             path.close()
             fill.color = Ui.alpha(if (ldwL || ldwR) Ui.AMBER else Ui.accent, 0.2f)
             c.drawPath(path, fill)
@@ -95,7 +108,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             for (p in f.lanes.points) {
                 if (p.y < 1f) continue
                 val q = cam.toImage(p.x, p.y)
-                c.drawCircle(q.x * sx, q.y * sy, 2.5f * dp, fill)
+                c.drawCircle((ox + q.x * sx), (oy + q.y * sy), 2.5f * dp, fill)
             }
         }
 
@@ -109,7 +122,7 @@ class OverlayView(ctx: Context) : View(ctx) {
                 d.isVulnerable -> if (Alert.PEDESTRIAN in st.active) Ui.DANGER else Ui.TEXT2
                 else -> Ui.alpha(Ui.TEXT2, 0.55f)
             }
-            rect.set(d.left * sx, d.top * sy, d.right * sx, d.bottom * sy)
+            rect.set((ox + d.left * sx), (oy + d.top * sy), (ox + d.right * sx), (oy + d.bottom * sy))
             brackets(c, rect, col, if (isLead) 4f * dp else 2.5f * dp)
             if (isLead) {
                 val dist = "${lead!!.distM.roundToInt()} m"
@@ -134,7 +147,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         for (i in 0..12) {
             val z = z0 + (z1 - z0) * i / 12f
             val p = cam.toImage(l.xAt(z), z)
-            if (i == 0) path.moveTo(p.x * sx, p.y * sy) else path.lineTo(p.x * sx, p.y * sy)
+            if (i == 0) path.moveTo((ox + p.x * sx), (oy + p.y * sy)) else path.lineTo((ox + p.x * sx), (oy + p.y * sy))
         }
         stroke.color = if (warn) Ui.AMBER else Ui.accent
         stroke.strokeWidth = (if (warn) 7f else 5f) * dp
@@ -159,20 +172,20 @@ class OverlayView(ctx: Context) : View(ctx) {
     private fun drawCalibration(c: Canvas, cam: Cam, sx: Float, sy: Float) {
         dash.strokeWidth = 2.5f * dp
         dash.color = Ui.accent
-        c.drawLine(0f, cam.yh * sy, width.toFloat(), cam.yh * sy, dash)
-        pill(c, "Horyzont", 24 * dp, cam.yh * sy - 40 * dp, Ui.accent, 14f)
+        c.drawLine(0f, (oy + cam.yh * sy), width.toFloat(), (oy + cam.yh * sy), dash)
+        pill(c, "Horyzont", 24 * dp, (oy + cam.yh * sy) - 40 * dp, Ui.accent, 14f)
         dash.color = Ui.ORANGE
-        c.drawLine(0f, cam.yb * sy, width.toFloat(), cam.yb * sy, dash)
-        pill(c, "Maska", 24 * dp, cam.yb * sy - 40 * dp, Ui.ORANGE, 14f)
+        c.drawLine(0f, (oy + cam.yb * sy), width.toFloat(), (oy + cam.yb * sy), dash)
+        pill(c, "Maska", 24 * dp, (oy + cam.yb * sy) - 40 * dp, Ui.ORANGE, 14f)
         dash.color = Ui.alpha(Ui.TEXT, 0.75f)
         for (x in floatArrayOf(-1.75f, 1.75f)) {
             val a = cam.toImage(x, 3f); val b = cam.toImage(x, 40f)
-            c.drawLine(a.x * sx, a.y * sy, b.x * sx, b.y * sy, dash)
+            c.drawLine((ox + a.x * sx), (oy + a.y * sy), (ox + b.x * sx), (oy + b.y * sy), dash)
         }
         for (z in floatArrayOf(5f, 10f, 20f, 30f)) {
             val a = cam.toImage(-1.75f, z); val b = cam.toImage(1.75f, z)
-            c.drawLine(a.x * sx, a.y * sy, b.x * sx, b.y * sy, dash)
-            pill(c, "${z.toInt()} m", b.x * sx + 10 * dp, b.y * sy - 14 * dp, Ui.TEXT2, 13f)
+            c.drawLine((ox + a.x * sx), (oy + a.y * sy), (ox + b.x * sx), (oy + b.y * sy), dash)
+            pill(c, "${z.toInt()} m", (ox + b.x * sx) + 10 * dp, (oy + b.y * sy) - 14 * dp, Ui.TEXT2, 13f)
         }
     }
 
