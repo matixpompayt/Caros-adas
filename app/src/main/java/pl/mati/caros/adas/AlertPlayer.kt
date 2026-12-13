@@ -39,6 +39,7 @@ class AlertPlayer(ctx: Context) {
                 }
                 Alert.HEADWAY -> tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
                 Alert.LEAD_MOVED, Alert.GREEN_LIGHT -> tone?.startTone(ToneGenerator.TONE_PROP_PROMPT, 400)
+                Alert.SPEEDING, Alert.STOP_SIGN -> tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
             }
             if (voice && ttsReady) {
                 val text = when (a) {
@@ -49,9 +50,19 @@ class AlertPlayer(ctx: Context) {
                     Alert.HEADWAY -> "Zachowaj odstęp"
                     Alert.LEAD_MOVED -> "Ruszaj"
                     Alert.GREEN_LIGHT -> "Zielone"
+                    Alert.SPEEDING -> "Za szybko"
+                    Alert.STOP_SIGN -> "Znak stop"
                 }
                 if (text != null) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas") }, 450)
             }
+        }
+    }
+
+    /** sam komunikat głosowy (np. nowe ograniczenie) */
+    fun say(text: String) {
+        main.post {
+            tone?.startTone(ToneGenerator.TONE_PROP_ACK, 150)
+            if (voice && ttsReady) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas-say") }, 250)
         }
     }
 

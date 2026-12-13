@@ -32,6 +32,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         val speedSrc: String,
         val fps: Float,
         val procMs: Long,
+        val limit: Int? = null,
     )
 
     @Volatile var frame: Frame? = null
@@ -78,6 +79,8 @@ class OverlayView(ctx: Context) : View(ctx) {
             tx.typeface = Ui.NUM; tx.textSize = 15 * sp
             pill(c, notice, width - 24 * dp - tx.measureText(notice) - 24 * dp, 24 * dp, Ui.accent, 15f)
         }
+        limitNow = f?.limit
+        f?.limit?.let { drawLimit(c, it, f.speedKmh) }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
     }
@@ -255,11 +258,11 @@ class OverlayView(ctx: Context) : View(ctx) {
     private fun drawAlert(c: Canvas, st: AdasState) {
         val a = st.active.maxByOrNull { it.priority } ?: return
         val danger = a == Alert.FCW || a == Alert.PEDESTRIAN || a == Alert.CUT_IN
-        val amber = a == Alert.LDW_LEFT || a == Alert.LDW_RIGHT || a == Alert.HEADWAY
+        val amber = a == Alert.LDW_LEFT || a == Alert.LDW_RIGHT || a == Alert.HEADWAY || a == Alert.SPEEDING || a == Alert.STOP_SIGN
         val pulse = if (danger) (0.5f + 0.5f * sin(SystemClock.uptimeMillis() * PI / 420.0).toFloat()) else 1f
         val fg = when { danger -> android.graphics.Color.WHITE; amber -> Ui.AMBER_FG; else -> Ui.TEXT }
         val kind = when (a) {
-            Alert.FCW, Alert.CUT_IN -> Icons.Kind.WARN
+            Alert.FCW, Alert.CUT_IN, Alert.SPEEDING, Alert.STOP_SIGN -> Icons.Kind.WARN
             Alert.PEDESTRIAN -> Icons.Kind.PERSON
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> Icons.Kind.LANE
             Alert.HEADWAY -> Icons.Kind.GAP
@@ -269,6 +272,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         val title = when (a) {
             Alert.FCW -> "Uwaga – kolizja!"
             Alert.CUT_IN -> "Ktoś wjeżdża przed ciebie"
+            Alert.SPEEDING -> "Za szybko"
+            Alert.STOP_SIGN -> "Znak STOP"
             Alert.PEDESTRIAN -> "Pieszy na drodze"
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> "Zjeżdżasz z pasa"
             Alert.HEADWAY -> "Za blisko"
@@ -278,6 +283,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         val value = when (a) {
             Alert.FCW -> "Hamuj" + (st.lead?.let { " · ${it.distM.roundToInt()} m" } ?: "")
             Alert.PEDESTRIAN, Alert.CUT_IN -> "Zwolnij"
+            Alert.SPEEDING -> "Ograniczenie ${limitNow ?: "?"}"
+            Alert.STOP_SIGN -> "Zatrzymaj się"
             Alert.LDW_LEFT -> "← lewa linia"
             Alert.LDW_RIGHT -> "prawa linia →"
             Alert.HEADWAY -> st.lead?.headwayS?.let { String.format(pl, "%.1f s odstępu", it) } ?: "Zachowaj odstęp"
@@ -316,6 +323,25 @@ class OverlayView(ctx: Context) : View(ctx) {
         c.drawText(title, tl, top + 34 * dp, tx)
         tx.typeface = Ui.NUM; tx.textSize = 34 * sp; tx.color = fg
         c.drawText(value, tl, top + 72 * dp, tx)
+    }
+
+    private var limitNow: Int? = null
+
+    /** znak ograniczenia w prawym górnym rogu (czerwony, gdy jedziesz szybciej) */
+    private fun drawLimit(c: Canvas, v: Int, kmh: Float?) {
+        val r = 38 * dp
+        val cx = width - 24 * dp - r
+        val cy = (if (notice.isNotEmpty()) 76 else 24) * dp + r
+        val over = kmh != null && kmh > v + 3
+        fill.color = android.graphics.Color.WHITE
+        c.drawCircle(cx, cy, r, fill)
+        stroke.color = android.graphics.Color.rgb(214, 32, 38); stroke.strokeWidth = r * 0.2f
+        c.drawCircle(cx, cy, r * 0.88f, stroke)
+        if (over) { stroke.color = Ui.AMBER; stroke.strokeWidth = 3 * dp; c.drawCircle(cx, cy, r + 4 * dp, stroke) }
+        tx.typeface = Ui.NUM; tx.textAlign = Paint.Align.CENTER; tx.color = android.graphics.Color.BLACK
+        tx.textSize = (if (v >= 100) 28 else 34) * sp
+        c.drawText("$v", cx, cy + tx.textSize * 0.36f, tx)
+        tx.textAlign = Paint.Align.LEFT
     }
 
     // ------------------------------------------------------------ drobne

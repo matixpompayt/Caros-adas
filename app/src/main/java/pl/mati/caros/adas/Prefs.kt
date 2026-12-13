@@ -40,6 +40,12 @@ class Prefs(ctx: Context) {
     var greenLight by b("greenLight", true)
     var smartLaneChange by b("smartLaneChange", true)
     var cutIn by b("cutIn", true)
+    /** rozpoznawanie znaków ograniczenia prędkości z kamery */
+    var signs by b("signs", true)
+    var announceLimit by b("announceLimit", true)
+    var speeding by b("speeding", true)
+    var speedTol by f("speedTol", 10f)
+    var stopSign by b("stopSign", true)
     /** blokuj klip na karcie kamerki przy ostrzeżeniu o kolizji / wjeżdżaniu */
     var lockOnCollision by b("lockOnCollision", true)
     /** blokuj klip przy mocnym hamowaniu / uderzeniu */
@@ -74,5 +80,6 @@ class Prefs(ctx: Context) {
         fcw = fcw, fcwTtc = fcwTtc, ldw = ldw, ldwMinKmh = ldwMinKmh,
         headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight, smartLaneChange = smartLaneChange,
         cutIn = cutIn, goReminder = goReminder,
+        speeding = speeding && signs, speedTol = speedTol.toInt(), stopSign = stopSign,
     )
 }

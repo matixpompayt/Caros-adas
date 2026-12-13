@@ -175,6 +175,6 @@ class Detector(ctx: Context, model: String = "auto", wantGpu: Boolean = true, th
     companion object {
         const val FAST = "detect.tflite"
         const val ACC = "efficientdet_lite0.tflite"
-        val LABELS = mapOf(0 to "osoba", 1 to "rower", 2 to "auto", 3 to "motocykl", 5 to "autobus", 7 to "ciężarówka", 9 to "światła")
+        val LABELS = mapOf(0 to "osoba", 1 to "rower", 2 to "auto", 3 to "motocykl", 5 to "autobus", 7 to "ciężarówka", 9 to "światła", 11 to "STOP")
     }
 }

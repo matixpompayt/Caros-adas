@@ -24,6 +24,7 @@ import pl.mati.caros.adas.core.AdasEngine
 import pl.mati.caros.adas.core.AdasState
 import pl.mati.caros.adas.core.Cam
 import pl.mati.caros.adas.core.LaneDetector
+import pl.mati.caros.adas.core.SignFinder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -73,6 +74,8 @@ object Pipeline {
     val calibRunning get() = calib.running || bonnet.running
     private val bonnet = pl.mati.caros.adas.core.BonnetCalib()
     private var trips: TripRecorder? = null
+    private val limits = pl.mati.caros.adas.core.SpeedLimitTracker()
+    private var signReader: SignReader? = null
     private val engine = AdasEngine()
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "adas").apply { priority = Thread.MAX_PRIORITY - 1 } }
     private val busy = AtomicBoolean(false)
@@ -124,6 +127,9 @@ object Pipeline {
         app = ctx.applicationContext
         prefs = Prefs(app)
         trips = TripRecorder(app)
+        signReader = SignReader { v ->
+            if (limits.add(SystemClock.elapsedRealtime(), v) && prefs.announceLimit) alerts.say("Ograniczenie $v")
+        }
         Ui.accent = prefs.accent
         speed = SpeedSource(app)
         alerts = AlertPlayer(app).apply { voice = prefs.voice }
@@ -578,7 +584,12 @@ object Pipeline {
                 val hint = if (bonnet.running) "Jedź – szukam krawędzi maski" else calib.hint
                 main.post { viewer?.onCalib(p, hint, done) }
             }
-            val st = engine.update(t0, kmh, ln, dets, c, cfg)
+            // znaki ograniczenia prędkości (OCR asynchronicznie, wynik do trackera)
+            if (prefs.signs && active != "") {
+                SignFinder.find(nv21, w, h).firstOrNull()?.let { cand -> signReader?.submit(nv21, w, h, cand) }
+            }
+            val limit = if (prefs.signs) limits.current(t0) else null
+            val st = engine.update(t0, kmh, ln, dets, c, cfg, limit)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
             if (active != "video") {
                 if (prefs.lockOnCollision && (Alert.FCW in st.fired || Alert.CUT_IN in st.fired)) lockClip("ostrzeżenie o kolizji")
@@ -589,7 +600,7 @@ object Pipeline {
             fpsN++
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }
             val src = if (active == "video") "TEST" else speed.source
-            val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0)
+            val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0, limit)
             lastFrame = f
             viewer?.onFrame(f)
             broadcast(f, force = st.fired.isNotEmpty())
@@ -635,6 +646,7 @@ object Pipeline {
             .putExtra("light", st?.light?.color ?: 0)
             .putExtra("test", active == "video")
             .putExtra("night", night)
+            .putExtra("limit", f?.limit ?: 0)
             .putExtra("camRec", fv?.state?.recording == true)
             .putExtra("camSd", fv?.state?.hasSd == true)
             .putExtra("lockedAt", lastLockAt)

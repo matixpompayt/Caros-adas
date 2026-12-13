@@ -9,6 +9,8 @@ enum class Alert(val text: String, val priority: Int) {
     LDW_LEFT("Zjeżdżasz z pasa ←", 60),
     LDW_RIGHT("Zjeżdżasz z pasa →", 60),
     HEADWAY("Za blisko – zachowaj odstęp", 40),
+    STOP_SIGN("Znak STOP", 50),
+    SPEEDING("Za szybko", 45),
     GREEN_LIGHT("Zielone – ruszaj", 35),
     LEAD_MOVED("Auto przed tobą ruszyło", 30),
 }
@@ -31,6 +33,10 @@ data class AdasConfig(
     val goReminder: Boolean = true,
     /** jak długo trzymać na ekranie / w CAR OS zdarzenia jednorazowe (ruszył, zielone) */
     val holdMs: Long = 6000L,
+    /** ostrzegaj przy przekroczeniu ograniczenia ze znaku o więcej niż [speedTol] km/h */
+    val speeding: Boolean = true,
+    val speedTol: Int = 10,
+    val stopSign: Boolean = true,
     val carHalfWidth: Float = 0.9f, // Touran ~1.79 m
 )
 
@@ -76,6 +82,8 @@ class AdasEngine {
     private class VTrack(var det: Det, val hist: ArrayDeque<Triple<Long, Float, Float>>, var miss: Int)
     private val vtracks = ArrayList<VTrack>()
 
+    private var overSince = -1L
+
     // światła
     private var redMs = 0L
     private var greenFrames = 0
@@ -97,6 +105,7 @@ class AdasEngine {
         dets: List<Det>,
         cam: Cam,
         cfg: AdasConfig,
+        limit: Int? = null,
     ): AdasState {
         val v = speedKmh?.div(3.6f) // m/s
         val wanted = HashSet<Alert>()
@@ -162,6 +171,19 @@ class AdasEngine {
         val dt = if (lastT < 0) 0L else (tMs - lastT).coerceIn(0L, 500L)
         lastT = tMs
         if (cfg.greenLight && speedKmh != null) greenLight(dt, speedKmh, light)?.let { wanted += it }
+
+        // ---------- znaki: przekroczenie ograniczenia, STOP ----------
+        if (cfg.speeding && limit != null && speedKmh != null && speedKmh > limit + cfg.speedTol) {
+            if (overSince < 0) overSince = tMs
+            if (tMs - overSince > 3000) wanted += Alert.SPEEDING
+        } else overSince = -1L
+        if (cfg.stopSign && (v == null || v > 2.8f)) {
+            for (d in dets) {
+                if (d.cls != 11 || d.score < 0.5f) continue
+                val g = cam.toGround(d.cxPx, d.bottom) ?: continue
+                if (g.y < 35f && d.cxPx > cam.w * 0.3f) { wanted += Alert.STOP_SIGN; break }
+            }
+        }
 
         // ---------- stop & go ----------
         if (cfg.stopGo && speedKmh != null) stopAndGo(tMs, speedKmh, lead, cfg)?.let { wanted += it }
@@ -357,6 +379,7 @@ class AdasEngine {
     private fun confirmFrames(a: Alert) = when (a) {
         Alert.FCW -> 3
         Alert.CUT_IN -> 2
+        Alert.STOP_SIGN -> 2
         Alert.PEDESTRIAN -> 1     // potwierdzenie robi już VulnerableFilter (3 klatki)
         Alert.LDW_LEFT, Alert.LDW_RIGHT -> 2
         else -> 1
@@ -368,6 +391,8 @@ class AdasEngine {
         Alert.HEADWAY -> 15000L
         Alert.LEAD_MOVED -> 5000L
         Alert.GREEN_LIGHT -> 5000L
+        Alert.SPEEDING -> 60_000L
+        Alert.STOP_SIGN -> 20_000L
     }
 
     companion object {

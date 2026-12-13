@@ -98,6 +98,13 @@ class SettingsPanel(
             toggle(it, "Przypomnij „Ruszaj”, gdy dalej stoisz", p::goReminder)
             toggle(it, "Zielone światło – ruszaj", p::greenLight)
         }
+        section("Znaki", "Kamera czyta ograniczenia prędkości (czerwone koło z liczbą) i znak STOP. Ograniczenie obowiązuje do następnego znaku.") {
+            toggle(it, "Rozpoznawanie znaków", p::signs)
+            toggle(it, "Mów nowe ograniczenie", p::announceLimit)
+            toggle(it, "Ostrzegaj przy przekroczeniu", p::speeding)
+            slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
+            toggle(it, "Znak STOP", p::stopSign)
+        }
         section("Nagrania (karta w kamerce FV)", "Kamerka nagrywa sama w pętli. ADAS blokuje bieżący klip przed nadpisaniem przy zdarzeniach albo na przycisk ●.") {
             toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)
             toggle(it, "Zapisz klip przy mocnym hamowaniu / uderzeniu", p::lockOnBrake)
