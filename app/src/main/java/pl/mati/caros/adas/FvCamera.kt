@@ -37,6 +37,30 @@ class FvCamera(
     @Volatile var running = false
         private set
 
+    /** Stan kamerki z nagłówka (bajty 0x10…). */
+    data class CamState(
+        val playback: Boolean,   // tryb odtwarzania
+        val recording: Boolean,
+        val mute: Boolean,
+        val sd: Int,             // 0 = brak karty
+        val locked: Boolean,     // bieżący plik zablokowany
+        val backState: Int,      // stan odtwarzania
+        val backPos: Int,        // pozycja odtwarzania [s]
+        val videoDur: Int,       // długość odtwarzanego pliku [s]
+    ) {
+        val hasSd get() = sd != 0
+    }
+
+    @Volatile var state: CamState? = null
+        private set
+    /** false = nie podawaj klatek do analizy (np. podczas odtwarzania nagrań) */
+    @Volatile var analyze = true
+    /** true = pętla obrazu stoi (np. pobieranie pliku) */
+    @Volatile private var hold = false
+    @Volatile private var holding = false
+    private val io = java.util.concurrent.locks.ReentrantLock()
+    private var timeSynced = false
+
     private val usb = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
     private var conn: UsbDeviceConnection? = null
     private var intf: UsbInterface? = null
@@ -112,6 +136,8 @@ class FvCamera(
         var lastGood = android.os.SystemClock.elapsedRealtime()
         try {
             while (running) {
+                if (hold) { holding = true; lastGood = android.os.SystemClock.elapsedRealtime(); Thread.sleep(20); continue }
+                holding = false
                 if (!read(LBA_HEADER, header, 512)) {
                     if (++errors > 20) throw IllegalStateException("błąd odczytu USB")
                     Thread.sleep(20); continue
@@ -122,6 +148,7 @@ class FvCamera(
                 val len = h.getInt(4)
                 val type = h.getInt(8)
                 val marker = h.getInt(12)
+                state = parseState(header)
                 // brak obrazu przez dłuższą chwilę (albo to zwykły pendrive pod tym samym ID)
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastGood > 4000) {
@@ -149,9 +176,11 @@ class FvCamera(
                 } ?: continue
                 bmps[bi] = bmp
                 if (!checked || msg) { checked = true; msg = false; onState("") }
+                if (!timeSynced) { timeSynced = true; syncTime() }
                 lastGood = android.os.SystemClock.elapsedRealtime()
                 show(bmp)
                 // NV21 do analizy (co klatkę – odbiorca sam pomija, gdy zajęty)
+                if (!analyze) continue
                 val w = bmp.width and 1.inv()
                 val hh = bmp.height and 1.inv()
                 if (pixels.size != bmp.width * bmp.height) pixels = IntArray(bmp.width * bmp.height)
@@ -188,6 +217,11 @@ class FvCamera(
     private val csw = ByteArray(13)
 
     private fun readBlocks(lba: Int, out: ByteArray, off: Int, len: Int): Boolean {
+        io.lock()
+        try { return readBlocksLocked(lba, out, off, len) } finally { io.unlock() }
+    }
+
+    private fun readBlocksLocked(lba: Int, out: ByteArray, off: Int, len: Int): Boolean {
         val c = conn ?: return false
         val blocks = len / 512
         val b = ByteBuffer.wrap(cbw).order(ByteOrder.LITTLE_ENDIAN)
@@ -213,6 +247,173 @@ class FvCamera(
         return n == 13 && csw[12].toInt() == 0
     }
 
+    /** SCSI WRITE(10) – komenda do kamerki */
+    private fun writeBlocksLocked(lba: Int, data: ByteArray, len: Int): Boolean {
+        val c = conn ?: return false
+        val blocks = len / 512
+        val b = ByteBuffer.wrap(cbw).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(0, 0x43425355)
+        b.putInt(4, tag++)
+        b.putInt(8, len)
+        cbw[12] = 0                       // kierunek: do urządzenia
+        cbw[13] = 0
+        cbw[14] = 10
+        cbw.fill(0, 15, 31)
+        cbw[15] = 0x2A                    // WRITE(10)
+        cbw[17] = (lba ushr 24).toByte(); cbw[18] = (lba ushr 16).toByte()
+        cbw[19] = (lba ushr 8).toByte(); cbw[20] = lba.toByte()
+        cbw[21] = if (blocks > 16) 1 else 0
+        cbw[22] = (blocks ushr 8).toByte(); cbw[23] = blocks.toByte()
+        if (c.bulkTransfer(epOut, cbw, 31, TIMEOUT) != 31) { recover(); return false }
+        var sent = 0
+        while (sent < len) {
+            val n = c.bulkTransfer(epOut, data, sent, len - sent, TIMEOUT)
+            if (n <= 0) { recover(); return false }
+            sent += n
+        }
+        val n = c.bulkTransfer(epIn, csw, 13, TIMEOUT)
+        return n == 13 && csw[12].toInt() == 0
+    }
+
+    /**
+     * Komenda jak w apce producenta (CmdManager.sendCommand): bufor
+     * [typ, kod, wValue LE16, wIndex LE16, długość LE16, dane…] zapisany na LBA 0x780,
+     * odpowiedź czytana z LBA 0x781 (dane od bajtu 8). Zwraca dane odpowiedzi albo null.
+     * typ 0x42 = polecenie, 0xC2 = odczyt.
+     */
+    fun cmd(type: Int, code: Int, value: Int = 0, index: Int = 0, len: Int = 1, data: ByteArray? = null): ByteArray? {
+        if (conn == null) return null
+        val size = if (len > 512) (len and 0x1ff.inv()) + 0x200 else 512
+        val buf = ByteArray(size)
+        buf[0] = type.toByte(); buf[1] = code.toByte()
+        buf[2] = value.toByte(); buf[3] = (value ushr 8).toByte()
+        buf[4] = index.toByte(); buf[5] = (index ushr 8).toByte()
+        buf[6] = len.toByte(); buf[7] = (len ushr 8).toByte()
+        if (data != null && code != 0x52) System.arraycopy(data, 0, buf, 8, minOf(data.size, size - 8))
+        io.lock()
+        try {
+            if (!writeBlocksLocked(LBA_CMD, buf, minOf(size, 0x2000))) return null
+            val resp = ByteArray(size)
+            if (!readBlocksLocked(LBA_CMD + 1, resp, 0, size)) return null
+            return resp.copyOfRange(8, 8 + minOf(len, size - 8))
+        } finally {
+            io.unlock()
+        }
+    }
+
+    private fun parseState(h: ByteArray): CamState {
+        val s = 0x10
+        fun b(i: Int) = h[s + i].toInt() and 0xFF
+        val pos122 = b(18) or (b(19) shl 8)
+        return CamState(
+            playback = b(0) == 1, recording = b(1) == 1, mute = b(2) == 1, sd = b(3),
+            locked = b(6) == 1, backState = h[s + 8].toInt(), backPos = if (pos122 > 0) pos122 else b(9),
+            videoDur = b(16),
+        )
+    }
+
+    // ---------------------------------------------------------------- polecenia
+
+    fun syncTime(): Boolean {
+        val c = java.util.Calendar.getInstance()
+        val v = intArrayOf(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH),
+            c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), c.get(java.util.Calendar.SECOND))
+        if (v[0] < 2020) return false
+        val d = ByteArray(12)
+        for (i in v.indices) { d[i * 2] = v[i].toByte(); d[i * 2 + 1] = (v[i] ushr 8).toByte() }
+        return cmd(0x42, 28, 0, 0, 12, d) != null
+    }
+
+    /** zablokuj bieżący plik nagrania (nie zostanie nadpisany) */
+    fun lockClip() = cmd(0x42, 72, 1) != null
+    fun setRecording(on: Boolean) = cmd(0x42, if (on) 21 else 22) != null
+    fun snapshot() = cmd(0x42, 20, len = 0) != null
+
+    /** typ: 0 = nagrania, 1 = zablokowane, 3 = zdjęcia */
+    fun files(type: Int): List<String> {
+        val cnt = cmd(0xC2, 5, type, 0, 4)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: return emptyList()
+        if (cnt <= 0) return emptyList()
+        val out = ArrayList<String>()
+        var start = 0
+        while (start < cnt) {
+            val n = minOf(64, cnt - start)        // 64 nazw x 64 B = 4 KB na komendę
+            val raw = cmd(0xC2, 6, type, start, n * 64) ?: break
+            for (k in 0 until n) {
+                val name = String(raw, k * 64, 64, Charsets.US_ASCII).trim { it <= ' ' }
+                if (name.isNotEmpty()) out += name
+            }
+            start += n
+        }
+        return out
+    }
+
+    private fun name64(name: String): ByteArray = ByteArray(64).also { val b = name.toByteArray(); System.arraycopy(b, 0, it, 0, minOf(64, b.size)) }
+
+    /** przejście w tryb odtwarzania (zatrzymuje nagrywanie); czeka max 6 s */
+    fun enterPlayback(): Boolean {
+        analyze = false
+        if (state?.playback == true) return true
+        if (state?.recording == true) setRecording(false)
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        var sent = 0L
+        while (android.os.SystemClock.elapsedRealtime() - t0 < 6000) {
+            val st = state
+            if (st != null && st.playback && !st.recording) return true
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - sent > 1500) {
+                sent = now
+                if (st?.recording == true) setRecording(false) else cmd(0x42, 1, 1)
+            }
+            Thread.sleep(100)
+        }
+        return state?.playback == true
+    }
+
+    fun play(name: String, type: Int) = cmd(0x42, 8, type, 0, 64, name64(name)) != null
+    fun pause() = cmd(0x42, 9) != null
+    fun resume() = cmd(0x42, 12) != null
+    fun stopPlay() = cmd(0x42, 10) != null
+    fun seek(sec: Int) = cmd(0x42, 50, 0, 0, 4, byteArrayOf(sec.toByte(), (sec ushr 8).toByte(), (sec ushr 16).toByte(), (sec ushr 24).toByte())) != null
+    fun delete(name: String, type: Int) = cmd(0x42, 33, type, 0, 64, name64(name)) != null
+
+    /** powrót do podglądu na żywo i nagrywania */
+    fun exitPlayback() {
+        stopPlay()
+        cmd(0x42, 1, 0)
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        while (android.os.SystemClock.elapsedRealtime() - t0 < 4000 && state?.playback == true) Thread.sleep(100)
+        if (state?.recording != true) setRecording(true)
+        analyze = true
+    }
+
+    /**
+     * Kopiuje plik z karty kamerki (paczki po 32 KB). Podgląd stoi na czas kopiowania.
+     * [progress] 0..1; zwraca true, gdy się udało.
+     */
+    fun download(name: String, type: Int, out: java.io.OutputStream, progress: (Float) -> Unit, cancelled: () -> Boolean): Boolean {
+        hold = true
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        while (!holding && running && android.os.SystemClock.elapsedRealtime() - t0 < 2000) Thread.sleep(10)
+        try {
+            if (cmd(0x42, 80, type, 0, 64, name64(name)) == null) return false
+            val total = cmd(0xC2, 81, 0, 0, 4)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: return false
+            if (total <= 0) return false
+            val chunk = 32768
+            val count = (total + chunk - 1) / chunk
+            for (i in 0 until count) {
+                if (cancelled() || !running) return false
+                val n = if (i == count - 1 && total % chunk != 0) total % chunk else chunk
+                val d = cmd(0xC2, 82, i, 0, n) ?: return false
+                out.write(d, 0, n)
+                progress((i + 1).toFloat() / count)
+            }
+            return true
+        } finally {
+            cmd(0x42, 83, len = 0)
+            hold = false
+        }
+    }
+
     /** po błędzie: wyczyść stan (CSW może jeszcze czekać w punkcie IN) */
     private fun recover() {
         val c = conn ?: return
@@ -224,6 +425,7 @@ class FvCamera(
         const val PID = 0x1666          // 5734
         private const val LBA_HEADER = 0x2C0
         private const val LBA_DATA = 0x2C1
+        private const val LBA_CMD = 0x780
         private const val TYPE_PREVIEW = 0xE9
         private const val MAX_FRAME = 0x96000
         private const val CHUNK = 0x10000

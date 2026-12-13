@@ -37,6 +37,7 @@ class SettingsPanel(
     var onPickVideo: () -> Unit = {}
     var onAutoCalib: () -> Unit = {}
     var onModelChange: () -> Unit = {}
+    var onOpenRecordings: () -> Unit = {}
     private val calibStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); visibility = View.GONE }
     private val calibBtn = button(ctx, primary = false)
     private val detInfo = TextView(ctx).apply { setTextColor(Ui.DIM); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }
@@ -96,6 +97,14 @@ class SettingsPanel(
             toggle(it, "Auto przed tobą ruszyło", p::stopGo)
             toggle(it, "Przypomnij „Ruszaj”, gdy dalej stoisz", p::goReminder)
             toggle(it, "Zielone światło – ruszaj", p::greenLight)
+        }
+        section("Nagrania (karta w kamerce FV)", "Kamerka nagrywa sama w pętli. ADAS blokuje bieżący klip przed nadpisaniem przy zdarzeniach albo na przycisk ●.") {
+            toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)
+            toggle(it, "Zapisz klip przy mocnym hamowaniu / uderzeniu", p::lockOnBrake)
+            it.addView(button(context, primary = false).apply {
+                text = "Nagrania z karty…"; setOnClickListener { onOpenRecordings() }
+                tinted += this
+            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10); bottomMargin = px(4) })
         }
         section("Tryb nocny", "Po zmroku wyższe progi pewności, a słabo wykryte auto liczy się tylko, gdy widać jego czerwone światła.") {
             choice(it, listOf("auto" to "Auto", "on" to "Zawsze", "off" to "Wyłączony"), { p.nightMode }, { v -> p.nightMode = v })

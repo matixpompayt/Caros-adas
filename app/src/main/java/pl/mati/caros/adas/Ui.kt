@@ -37,7 +37,7 @@ object Ui {
 
 /** Proste ikony rysowane ścieżkami (zaokrąglone linie jak Material Rounded). */
 object Icons {
-    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT }
+    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT, FILM, SAVE, PLAY, PAUSE, BACK10, FWD10, CLOSE, TRASH, DOWNLOAD }
 
     private val path = Path()
 
@@ -89,6 +89,44 @@ object Icons {
                 p.style = Paint.Style.FILL
                 c.drawCircle(cx, cy + h * 0.5f, h * 0.2f, p)
                 p.style = Paint.Style.STROKE
+            }
+            Kind.FILM -> {
+                c.drawRoundRect(cx - h * 0.85f, cy - h * 0.55f, cx + h * 0.35f, cy + h * 0.55f, h * 0.15f, h * 0.15f, p)
+                path.reset(); path.moveTo(cx + h * 0.35f, cy - h * 0.15f); path.lineTo(cx + h * 0.85f, cy - h * 0.45f)
+                path.lineTo(cx + h * 0.85f, cy + h * 0.45f); path.lineTo(cx + h * 0.35f, cy + h * 0.15f); c.drawPath(path, p)
+            }
+            Kind.SAVE -> {
+                c.drawCircle(cx, cy, h * 0.75f, p)
+                p.style = Paint.Style.FILL; c.drawCircle(cx, cy, h * 0.35f, p); p.style = Paint.Style.STROKE
+            }
+            Kind.PLAY -> {
+                p.style = Paint.Style.FILL
+                path.reset(); path.moveTo(cx - h * 0.4f, cy - h * 0.6f); path.lineTo(cx + h * 0.6f, cy); path.lineTo(cx - h * 0.4f, cy + h * 0.6f); path.close()
+                c.drawPath(path, p); p.style = Paint.Style.STROKE
+            }
+            Kind.PAUSE -> {
+                c.drawLine(cx - h * 0.3f, cy - h * 0.55f, cx - h * 0.3f, cy + h * 0.55f, p)
+                c.drawLine(cx + h * 0.3f, cy - h * 0.55f, cx + h * 0.3f, cy + h * 0.55f, p)
+            }
+            Kind.BACK10, Kind.FWD10 -> {
+                val d = if (kind == Kind.BACK10) -1f else 1f
+                c.drawLine(cx - d * h * 0.1f, cy - h * 0.5f, cx + d * h * 0.4f, cy, p); c.drawLine(cx + d * h * 0.4f, cy, cx - d * h * 0.1f, cy + h * 0.5f, p)
+                c.drawLine(cx - d * h * 0.6f, cy - h * 0.5f, cx - d * h * 0.1f, cy, p); c.drawLine(cx - d * h * 0.1f, cy, cx - d * h * 0.6f, cy + h * 0.5f, p)
+            }
+            Kind.CLOSE -> {
+                c.drawLine(cx - h * 0.5f, cy - h * 0.5f, cx + h * 0.5f, cy + h * 0.5f, p)
+                c.drawLine(cx + h * 0.5f, cy - h * 0.5f, cx - h * 0.5f, cy + h * 0.5f, p)
+            }
+            Kind.TRASH -> {
+                c.drawLine(cx - h * 0.7f, cy - h * 0.5f, cx + h * 0.7f, cy - h * 0.5f, p)
+                c.drawLine(cx - h * 0.2f, cy - h * 0.75f, cx + h * 0.2f, cy - h * 0.75f, p)
+                path.reset(); path.moveTo(cx - h * 0.5f, cy - h * 0.5f); path.lineTo(cx - h * 0.4f, cy + h * 0.75f)
+                path.lineTo(cx + h * 0.4f, cy + h * 0.75f); path.lineTo(cx + h * 0.5f, cy - h * 0.5f); c.drawPath(path, p)
+            }
+            Kind.DOWNLOAD -> {
+                c.drawLine(cx, cy - h * 0.75f, cx, cy + h * 0.25f, p)
+                c.drawLine(cx - h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p); c.drawLine(cx + h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p)
+                c.drawLine(cx - h * 0.7f, cy + h * 0.7f, cx + h * 0.7f, cy + h * 0.7f, p)
             }
             Kind.GEAR -> {
                 c.drawCircle(cx, cy, h * 0.32f, p)

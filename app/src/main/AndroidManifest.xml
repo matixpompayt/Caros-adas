@@ -48,6 +48,17 @@
                 android:resource="@xml/device_filter" />
         </activity>
         <!-- ADAS w tle: uruchamiany przez CAR OS (pl.mati.caros.adas.START / STOP) -->
+        <activity
+            android:name=".RecordingsActivity"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density">
+            <intent-filter>
+                <action android:name="pl.mati.caros.adas.RECORDINGS_UI" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- ustawienia ADAS z CAR OS -->
         <receiver
             android:name=".SettingsReceiver"
@@ -55,6 +66,8 @@
             <intent-filter>
                 <action android:name="pl.mati.caros.adas.GET_SETTINGS" />
                 <action android:name="pl.mati.caros.adas.SET_SETTINGS" />
+                <action android:name="pl.mati.caros.adas.LOCK" />
+                <action android:name="pl.mati.caros.adas.GET_RECORDINGS" />
             </intent-filter>
         </receiver>
 

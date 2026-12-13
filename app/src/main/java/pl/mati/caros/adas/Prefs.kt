@@ -40,6 +40,10 @@ class Prefs(ctx: Context) {
     var greenLight by b("greenLight", true)
     var smartLaneChange by b("smartLaneChange", true)
     var cutIn by b("cutIn", true)
+    /** blokuj klip na karcie kamerki przy ostrzeżeniu o kolizji / wjeżdżaniu */
+    var lockOnCollision by b("lockOnCollision", true)
+    /** blokuj klip przy mocnym hamowaniu / uderzeniu */
+    var lockOnBrake by b("lockOnBrake", true)
     var goReminder by b("goReminder", true)
 
     /** tryb nocny: "auto" (z jasności obrazu), "on", "off" */

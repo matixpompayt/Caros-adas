@@ -37,6 +37,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var overlay: OverlayView
     private lateinit var panel: SettingsPanel
     private lateinit var gear: GearButton
+    private var sideButtons: List<View> = emptyList()
     private lateinit var surface: SurfaceView
     private lateinit var previewView: PreviewView
     private lateinit var videoView: ImageView
@@ -62,6 +63,12 @@ class MainActivity : AppCompatActivity() {
         override fun onStatus(s: String) {
             overlay.status = s
             overlay.invalidate()
+        }
+
+        override fun onNotice(s: String) {
+            overlay.notice = s
+            overlay.invalidate()
+            overlay.postDelayed({ if (overlay.notice == s) { overlay.notice = ""; overlay.invalidate() } }, 4000)
         }
 
         override fun onVideoFrame(b: android.graphics.Bitmap) {
@@ -130,6 +137,7 @@ class MainActivity : AppCompatActivity() {
         panel = SettingsPanel(this, prefs, { onSettingsChanged() }, { togglePanel() }).apply {
             visibility = View.GONE
             onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
+            onOpenRecordings = { startActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) }
             onAutoCalib = {
                 if (Pipeline.calibRunning) Pipeline.cancelAutoCalib() else { Pipeline.startAutoCalib(); togglePanel() }
             }
@@ -144,6 +152,16 @@ class MainActivity : AppCompatActivity() {
             val m = (16 * dp).toInt(); setMargins(m, m, m, m)
         })
 
+        // nagrania z karty kamerki + „zapisz klip”
+        val films = GearButton(this, Icons.Kind.FILM).apply { setOnClickListener { startActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) } }
+        root.addView(films, FrameLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt(), Gravity.BOTTOM or Gravity.END).apply {
+            val m = (24 * dp).toInt(); setMargins(m, m, m, m + (2 * 76 * dp).toInt())
+        })
+        val save = GearButton(this, Icons.Kind.SAVE).apply { setOnClickListener { Pipeline.lockClip("przycisk") } }
+        root.addView(save, FrameLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt(), Gravity.BOTTOM or Gravity.END).apply {
+            val m = (24 * dp).toInt(); setMargins(m, m, m, m + (76 * dp).toInt())
+        })
+        sideButtons = listOf(films, save)
         gear = GearButton(this).apply { setOnClickListener { togglePanel() } }
         root.addView(gear, FrameLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt(), Gravity.BOTTOM or Gravity.END).apply {
             val m = (24 * dp).toInt(); setMargins(m, m, m, m)
@@ -192,6 +210,7 @@ class MainActivity : AppCompatActivity() {
         panel.visibility = if (show) View.VISIBLE else View.GONE
         overlay.calibration = show
         gear.visibility = if (show) View.GONE else View.VISIBLE
+        sideButtons.forEach { it.visibility = gear.visibility }
         overlay.calibCam = prefs.cam(Pipeline.FRAME_W, Pipeline.FRAME_H)
         overlay.invalidate()
     }

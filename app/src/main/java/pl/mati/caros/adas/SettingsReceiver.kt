@@ -15,6 +15,14 @@ class SettingsReceiver : BroadcastReceiver() {
 
     override fun onReceive(ctx: Context, i: Intent) {
         val p = if (Pipeline.isInit) Pipeline.prefs else Prefs(ctx)
+        when (i.action) {
+            LOCK -> { if (Pipeline.isInit && Pipeline.running) Pipeline.lockClip("przycisk") ; return }
+            GET_RECORDINGS -> {
+                if (Pipeline.isInit && Pipeline.running) Pipeline.sendRecordings()
+                else try { ctx.sendBroadcast(Intent(Pipeline.RECORDINGS_ACTION).setPackage(TripRecorder.CAROS).putExtra("json", "{\"available\":false}")) } catch (_: Exception) {}
+                return
+            }
+        }
         if (i.action == SET) {
             val ex = i.extras
             if (ex != null) {
@@ -42,6 +50,8 @@ class SettingsReceiver : BroadcastReceiver() {
         "greenLight" -> p.greenLight = v
         "voice" -> p.voice = v
         "gpu" -> p.gpu = v
+        "lockOnCollision" -> p.lockOnCollision = v
+        "lockOnBrake" -> p.lockOnBrake = v
         else -> {}
     }
 
@@ -62,7 +72,9 @@ class SettingsReceiver : BroadcastReceiver() {
         const val GET = "pl.mati.caros.adas.GET_SETTINGS"
         const val SET = "pl.mati.caros.adas.SET_SETTINGS"
         const val REPLY = "pl.mati.caros.adas.SETTINGS"
-        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu")
+        const val LOCK = "pl.mati.caros.adas.LOCK"
+        const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
+        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake")
         val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh")
         val KEYS_STR = listOf("nightMode", "model", "source")
 
@@ -72,6 +84,7 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("headway", p.headway).put("pedestrians", p.pedestrians).put("cutIn", p.cutIn)
                 .put("stopGo", p.stopGo).put("goReminder", p.goReminder).put("greenLight", p.greenLight)
                 .put("voice", p.voice).put("gpu", p.gpu)
+                .put("lockOnCollision", p.lockOnCollision).put("lockOnBrake", p.lockOnBrake)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())
                 .put("nightMode", p.nightMode).put("model", p.model).put("source", p.source)
             try {

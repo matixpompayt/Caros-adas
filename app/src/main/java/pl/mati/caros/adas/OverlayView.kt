@@ -337,7 +337,7 @@ class OverlayView(ctx: Context) : View(ctx) {
 }
 
 /** Okrągły przycisk ⚙ jak w CAR OS. */
-class GearButton(ctx: Context) : View(ctx) {
+class GearButton(ctx: Context, private val kind: Icons.Kind = Icons.Kind.GEAR) : View(ctx) {
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ip = Paint(Paint.ANTI_ALIAS_FLAG)
     var active = false
@@ -351,6 +351,6 @@ class GearButton(ctx: Context) : View(ctx) {
         p.style = Paint.Style.STROKE; p.strokeWidth = resources.displayMetrics.density
         p.color = if (active) Ui.accent else Ui.BORDER
         c.drawCircle(width / 2f, height / 2f, r - 1, p)
-        Icons.draw(c, Icons.Kind.GEAR, width / 2f, height / 2f, r * 1.05f, if (active) Ui.accent else Ui.TEXT2, ip)
+        Icons.draw(c, kind, width / 2f, height / 2f, r * 1.05f, if (active) Ui.accent else Ui.TEXT2, ip)
     }
 }

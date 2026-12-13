@@ -19,6 +19,7 @@ import com.herohan.uvcapp.ICameraHelper
 import com.serenegiant.usb.IFrameCallback
 import com.serenegiant.usb.UVCCamera
 import pl.mati.caros.adas.core.AdasConfig
+import pl.mati.caros.adas.core.Alert
 import pl.mati.caros.adas.core.AdasEngine
 import pl.mati.caros.adas.core.AdasState
 import pl.mati.caros.adas.core.Cam
@@ -35,6 +36,7 @@ object Pipeline {
     const val FRAME_H = 480
     const val STATE_ACTION = "pl.mati.caros.adas.STATE"
     const val CAROS_PACKAGE = "pl.mati.carlauncher"
+    const val RECORDINGS_ACTION = "pl.mati.caros.adas.RECORDINGS"
 
 
     /** Podgląd (MainActivity): klatki do nakładki, status, które źródło obrazu działa. */
@@ -42,6 +44,8 @@ object Pipeline {
         fun onFrame(f: OverlayView.Frame)
         fun onStatus(s: String)
         fun onSource(active: String)
+        /** krótki komunikat (np. „Klip zapisany”) */
+        fun onNotice(s: String) {}
         /** klatka filmu w trybie testowym */
         fun onVideoFrame(b: android.graphics.Bitmap) {}
         /** autokalibracja: postęp 0..1 i podpowiedź; done = zakończona (horyzont zapisany) */
@@ -162,6 +166,7 @@ object Pipeline {
             usbReceiverOn = true
         }
         startCamera()
+        startSensors()
         broadcast(null, force = true)
         worker.execute { trips?.send() }
     }
@@ -170,6 +175,7 @@ object Pipeline {
         if (!running) return
         running = false
         speed.stop()
+        stopSensors()
         worker.execute { trips?.finish() }
         if (usbReceiverOn) { try { app.unregisterReceiver(usbReceiver) } catch (_: Exception) {}; usbReceiverOn = false }
         stopCamera()
@@ -321,7 +327,7 @@ object Pipeline {
         setStatus("Kamera USB (FV)…")
         val c = FvCamera(app,
             sink = { data, w, h -> onFvFrame(data, w, h) },
-            show = { b -> viewer?.onVideoFrame(b) },
+            show = { b -> playbackSink?.invoke(b) ?: viewer?.onVideoFrame(b) },
             onState = { s -> setStatus(s.ifEmpty { detector?.error ?: "" }) },
             onLost = {
                 main.post {
@@ -333,6 +339,90 @@ object Pipeline {
             })
         fv = c
         return c.start()
+    }
+
+    // ------------------------------------------------------------ nagrania (karta w kamerce FV)
+
+    /** kamerka FV, gdy działa (nagrania, odtwarzanie) */
+    val fvCamera: FvCamera? get() = fv?.takeIf { it.running }
+    /** ekran nagrań: tu idą klatki odtwarzania zamiast do podglądu */
+    @Volatile var playbackSink: ((android.graphics.Bitmap) -> Unit)? = null
+    @Volatile var lastLockAt = 0L
+        private set
+    private var lastLockTry = 0L
+
+    /** Zablokuj bieżący klip na karcie kamerki. [reason] do komunikatu. */
+    fun lockClip(reason: String) {
+        val c = fvCamera ?: run { setNotice("Nagrywanie działa tylko z kamerką FV"); return }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastLockTry < 15_000) return          // jeden klip na zdarzenie
+        lastLockTry = now
+        kotlin.concurrent.thread(name = "fv-lock") {
+            val ok = c.lockClip()
+            if (ok) lastLockAt = System.currentTimeMillis()
+            setNotice(if (ok) "Klip zapisany ($reason)" else "Nie udało się zablokować klipu")
+            broadcast(lastFrame, force = true)
+        }
+    }
+
+    private fun setNotice(s: String) { main.post { viewer?.onNotice(s) } }
+
+    /** lista nagrań do CAR OS: broadcast pl.mati.caros.adas.RECORDINGS (json) */
+    fun sendRecordings() {
+        val c = fvCamera
+        kotlin.concurrent.thread(name = "fv-list") {
+            val j = org.json.JSONObject().put("available", c != null)
+            if (c != null) {
+                val st = c.state
+                j.put("sd", st?.hasSd == true).put("recording", st?.recording == true)
+                j.put("locked", org.json.JSONArray(c.files(1).sortedDescending().take(20)))
+                j.put("normal", org.json.JSONArray(c.files(0).sortedDescending().take(10)))
+            }
+            try { app.sendBroadcast(android.content.Intent(RECORDINGS_ACTION).setPackage(CAROS_PACKAGE).putExtra("json", j.toString())) } catch (_: Exception) {}
+        }
+    }
+
+    // mocne hamowanie / uderzenie: akcelerometr (telefon) albo spadek prędkości (OBD / GPS)
+    private var sensors: android.hardware.SensorManager? = null
+    private var gLow = FloatArray(3)
+    private var gInit = false
+    private var shockHits = 0
+    private var lastKmh = -1f
+    private var lastKmhT = 0L
+
+    private val accel = object : android.hardware.SensorEventListener {
+        override fun onSensorChanged(e: android.hardware.SensorEvent) {
+            val v = e.values
+            if (!gInit) { gLow = v.copyOf(3); gInit = true; return }
+            for (i in 0..2) gLow[i] = gLow[i] * 0.9f + v[i] * 0.1f   // grawitacja
+            val dx = v[0] - gLow[0]; val dy = v[1] - gLow[1]; val dz = v[2] - gLow[2]
+            val a = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+            if (a > 6f) { if (++shockHits >= 2 && prefs.lockOnBrake) { shockHits = 0; lockClip("mocne hamowanie") } } else shockHits = 0
+        }
+        override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+    }
+
+    private fun startSensors() {
+        val sm = app.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager ?: return
+        val acc = sm.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER) ?: return
+        sensors = sm
+        gInit = false
+        sm.registerListener(accel, acc, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    private fun stopSensors() { sensors?.unregisterListener(accel); sensors = null }
+
+    /** spadek prędkości > 6 m/s² (ok. 22 km/h na sekundę) */
+    private fun checkBraking(t: Long, kmh: Float?) {
+        if (kmh == null) { lastKmh = -1f; return }
+        if (lastKmh >= 0f) {
+            val dt = (t - lastKmhT) / 1000f
+            if (dt >= 0.3f) {
+                val dec = (lastKmh - kmh) / 3.6f / dt
+                if (dec > 6f && lastKmh > 20f && prefs.lockOnBrake) lockClip("mocne hamowanie")
+                lastKmh = kmh; lastKmhT = t
+            }
+        } else { lastKmh = kmh; lastKmhT = t }
     }
 
     private fun onFvFrame(data: ByteArray, w: Int, h: Int) {
@@ -490,6 +580,10 @@ object Pipeline {
             }
             val st = engine.update(t0, kmh, ln, dets, c, cfg)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
+            if (active != "video") {
+                if (prefs.lockOnCollision && (Alert.FCW in st.fired || Alert.CUT_IN in st.fired)) lockClip("ostrzeżenie o kolizji")
+                checkBraking(t0, kmh)
+            }
             if (active != "video") trips?.update(t0, kmh, st)
 
             fpsN++
@@ -541,6 +635,9 @@ object Pipeline {
             .putExtra("light", st?.light?.color ?: 0)
             .putExtra("test", active == "video")
             .putExtra("night", night)
+            .putExtra("camRec", fv?.state?.recording == true)
+            .putExtra("camSd", fv?.state?.hasSd == true)
+            .putExtra("lockedAt", lastLockAt)
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }
 
