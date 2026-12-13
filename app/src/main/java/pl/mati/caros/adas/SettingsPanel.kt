@@ -72,7 +72,7 @@ class SettingsPanel(
                 tinted += this
             }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10); bottomMargin = px(4) })
         }
-        section("Kalibracja kamery", "Automatycznie: jedź prosto środkiem pasa (od 30 km/h) – horyzont ustawi się sam. Ręcznie: prowadnice (pas 3,5 m i 5/10/20/30 m) mają się pokryć z drogą.") {
+        section("Kalibracja kamery", "Automatycznie: jedź prosto środkiem pasa (od 30 km/h) – maska i horyzont ustawią się same. Ręcznie: prowadnice (pas 3,5 m i 5/10/20/30 m) mają się pokryć z drogą.") {
             calibBtn.text = "Automatyczna kalibracja"
             calibBtn.setOnClickListener { onAutoCalib() }
             tinted += calibBtn
@@ -88,6 +88,7 @@ class SettingsPanel(
             toggle(it, "Ostrzeganie przed kolizją", p::fcw)
             slider(it, "Czułość – czas do zderzenia", p::fcwTtc, 1.2f, 3.5f, 0.1f) { v -> String.format("%.1f s", v).replace('.', ',') }
             toggle(it, "Pilnowanie pasa", p::ldw)
+            toggle(it, "Cisza przy celowej zmianie pasa", p::smartLaneChange)
             slider(it, "Pilnowanie pasa od", p::ldwMinKmh, 30f, 100f, 5f) { v -> "${v.roundToInt()} km/h" }
             toggle(it, "Ostrzeżenie o odstępie", p::headway)
             toggle(it, "Piesi i rowerzyści", p::pedestrians)

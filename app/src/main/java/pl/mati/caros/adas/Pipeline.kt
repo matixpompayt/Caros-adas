@@ -66,7 +66,9 @@ object Pipeline {
         private set
     val videoPaused get() = video?.paused == true
     val detectorInfo get() = detector?.info ?: "—"
-    val calibRunning get() = calib.running
+    val calibRunning get() = calib.running || bonnet.running
+    private val bonnet = pl.mati.caros.adas.core.BonnetCalib()
+    private var trips: TripRecorder? = null
     private val engine = AdasEngine()
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "adas").apply { priority = Thread.MAX_PRIORITY - 1 } }
     private val busy = AtomicBoolean(false)
@@ -117,6 +119,7 @@ object Pipeline {
         inited = true
         app = ctx.applicationContext
         prefs = Prefs(app)
+        trips = TripRecorder(app)
         Ui.accent = prefs.accent
         speed = SpeedSource(app)
         alerts = AlertPlayer(app).apply { voice = prefs.voice }
@@ -160,12 +163,14 @@ object Pipeline {
         }
         startCamera()
         broadcast(null, force = true)
+        worker.execute { trips?.send() }
     }
 
     fun stop() {
         if (!running) return
         running = false
         speed.stop()
+        worker.execute { trips?.finish() }
         if (usbReceiverOn) { try { app.unregisterReceiver(usbReceiver) } catch (_: Exception) {}; usbReceiverOn = false }
         stopCamera()
         lastFrame = null
@@ -249,12 +254,14 @@ object Pipeline {
     fun startAutoCalib() {
         calibHorizon = prefs.horizon
         calib.start(calibHorizon)
+        bonnet.start()
         cfgDirty = true
         main.post { viewer?.onCalib(0f, calib.hint, false) }
     }
 
     fun cancelAutoCalib() {
         calib.cancel()
+        bonnet.cancel()
         calibHorizon = -1f
         cfgDirty = true
         main.post { viewer?.onCalib(0f, "", true) }
@@ -433,19 +440,24 @@ object Pipeline {
             val ln = lanes.process(nv21, w, h, c)
             val kmh = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
 
-            if (calib.running) {
+            if (calib.running || bonnet.running) {
+                // najpierw maska (z ruchu obrazu), równolegle horyzont (z linii pasa)
+                bonnet.feed(nv21, w, h, kmh)?.let { prefs.bonnet = it; cfgDirty = true }
                 val nh = calib.feed(ln, kmh)
                 if (nh != null) { calibHorizon = nh; cfgDirty = true }
-                val done = !calib.running
-                if (done) {
+                if (!calib.running && calibHorizon > 0f) {
                     calib.result?.let { prefs.horizon = it }
                     calibHorizon = -1f
+                    cfgDirty = true
                 }
-                val p = calib.progress; val hint = calib.hint
+                val done = !calib.running && !bonnet.running
+                val p = if (done) 1f else bonnet.progress * 0.3f + calib.progress * 0.7f
+                val hint = if (bonnet.running) "Jedź – szukam krawędzi maski" else calib.hint
                 main.post { viewer?.onCalib(p, hint, done) }
             }
             val st = engine.update(t0, kmh, ln, dets, c, cfg)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
+            if (active != "video") trips?.update(t0, kmh, st)
 
             fpsN++
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }

@@ -70,7 +70,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onCalib(progress: Float, hint: String, done: Boolean) {
             if (done) {
-                calibResult = if (progress >= 1f) "Horyzont ustawiony: ${(prefs.horizon * 100).roundToInt()}%" else null
+                calibResult = if (progress >= 1f) "Ustawione: maska ${(prefs.bonnet * 100).roundToInt()}% · horyzont ${(prefs.horizon * 100).roundToInt()}%" else null
                 panel.setCalib(null, "", calibResult)
                 panel.refreshValues()
                 overlay.calibCam = prefs.cam(Pipeline.FRAME_W, Pipeline.FRAME_H)

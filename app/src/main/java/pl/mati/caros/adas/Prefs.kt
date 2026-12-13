@@ -38,6 +38,7 @@ class Prefs(ctx: Context) {
     var showDebug by b("debug", false)
     var autoUpdate by b("autoUpdate", true)
     var greenLight by b("greenLight", true)
+    var smartLaneChange by b("smartLaneChange", true)
     var gpu by b("gpu", true)
     /** prędkość w teście z filmu [km/h] */
     var testSpeed by f("testSpeed", 80f)
@@ -60,6 +61,6 @@ class Prefs(ctx: Context) {
 
     fun config() = AdasConfig(
         fcw = fcw, fcwTtc = fcwTtc, ldw = ldw, ldwMinKmh = ldwMinKmh,
-        headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight,
+        headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight, smartLaneChange = smartLaneChange,
     )
 }

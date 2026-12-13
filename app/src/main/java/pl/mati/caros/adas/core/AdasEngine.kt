@@ -21,6 +21,8 @@ data class AdasConfig(
     val pedestrians: Boolean = true,
     val stopGo: Boolean = true,
     val greenLight: Boolean = true,
+    /** nie ostrzegaj przy celowej (szybkiej, płynnej) zmianie pasa */
+    val smartLaneChange: Boolean = true,
     val carHalfWidth: Float = 0.9f, // Touran ~1.79 m
 )
 
@@ -40,6 +42,14 @@ class AdasEngine {
 
     private val widthHist = ArrayDeque<Pair<Long, Float>>()
     private val vuln = VulnerableFilter()
+
+    // zmiana pasa
+    private val gapHist = ArrayDeque<Triple<Long, Float?, Float?>>()
+    private var lcLeftUntil = 0L
+    private var lcRightUntil = 0L
+    /** true, gdy właśnie trwa wykryta, celowa zmiana pasa (do podglądu) */
+    var laneChange = false
+        private set
     private var prevLead: Det? = null
     private val lastFired = HashMap<Alert, Long>()
     private val streak = HashMap<Alert, Int>()
@@ -59,6 +69,7 @@ class AdasEngine {
 
     fun reset() {
         widthHist.clear(); prevLead = null; streak.clear(); headwaySince = -1L; vuln.reset()
+        gapHist.clear(); lcLeftUntil = 0L; lcRightUntil = 0L; laneChange = false
         stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true
         redMs = 0L; greenFrames = 0; lastT = -1L; lightArmed = false
     }
@@ -119,9 +130,10 @@ class AdasEngine {
         val zRef = 3f
         val lGap = lanes.left?.let { -cfg.carHalfWidth - it.xAt(zRef) }
         val rGap = lanes.right?.let { it.xAt(zRef) - cfg.carHalfWidth }
+        trackLaneChange(tMs, lGap, rGap, cfg)
         if (cfg.ldw && speedKmh != null && speedKmh >= cfg.ldwMinKmh) {
-            if (lGap != null && lGap < LDW_MARGIN) wanted += Alert.LDW_LEFT
-            if (rGap != null && rGap < LDW_MARGIN) wanted += Alert.LDW_RIGHT
+            if (lGap != null && lGap < LDW_MARGIN && tMs > lcLeftUntil) wanted += Alert.LDW_LEFT
+            if (rGap != null && rGap < LDW_MARGIN && tMs > lcRightUntil) wanted += Alert.LDW_RIGHT
         }
 
         // ---------- światła: stoisz na czerwonym, zapala się zielone ----------
@@ -148,6 +160,40 @@ class AdasEngine {
         // zdarzenia jednorazowe (ruszył, zielone) – na ekranie jeszcze przez chwilę
         for (a in HOLD) lastFired[a]?.let { if (tMs - it < 3000) active += a }
         return AdasState(lead, people, light, active, fired, lGap, rGap)
+    }
+
+    /**
+     * Celowa zmiana pasa: auto zbliża się do linii szybko i równo (> 0,45 m/s w bok).
+     * Zasypianie / dryf to zwykle 0,1–0,3 m/s – wtedy ostrzeżenie zostaje.
+     * Po wykryciu LDW dla tej strony milczy 4 s (przejazd przez linię i złapanie nowego pasa).
+     */
+    private fun trackLaneChange(tMs: Long, lGap: Float?, rGap: Float?, cfg: AdasConfig) {
+        val prev = gapHist.lastOrNull()
+        // skok (detektor złapał inną linię) – historia nieważna
+        if (prev != null && (jump(prev.second, lGap) || jump(prev.third, rGap))) gapHist.clear()
+        gapHist.addLast(Triple(tMs, lGap, rGap))
+        while (gapHist.isNotEmpty() && tMs - gapHist.first().first > 600) gapHist.removeFirst()
+        if (!cfg.smartLaneChange) { laneChange = false; return }
+        val lRate = closing(true)
+        val rRate = closing(false)
+        if (lRate != null && lRate > LC_RATE && lGap != null && lGap < 0.7f) lcLeftUntil = tMs + 4000
+        if (rRate != null && rRate > LC_RATE && rGap != null && rGap < 0.7f) lcRightUntil = tMs + 4000
+        laneChange = tMs < lcLeftUntil || tMs < lcRightUntil
+    }
+
+    private fun jump(a: Float?, b: Float?) = a != null && b != null && kotlin.math.abs(a - b) > 0.5f
+
+    /** prędkość zbliżania do linii (m/s, + = coraz bliżej), regresja z ostatnich ~0,6 s */
+    private fun closing(left: Boolean): Float? {
+        val pts = gapHist.mapNotNull { (t, l, r) -> (if (left) l else r)?.let { t to it } }
+        if (pts.size < 4 || pts.last().first - pts.first().first < 300) return null
+        val t0 = pts.first().first
+        var st = 0.0; var sg = 0.0; var stt = 0.0; var stg = 0.0
+        for ((t, g) in pts) { val x = (t - t0) / 1000.0; st += x; sg += g; stt += x * x; stg += x * g }
+        val n = pts.size
+        val den = n * stt - st * st
+        if (den <= 1e-9) return null
+        return (-(n * stg - st * sg) / den).toFloat()
     }
 
     /** największy sygnalizator w środkowej części kadru, nad horyzontem / blisko niego */
@@ -254,6 +300,7 @@ class AdasEngine {
         const val MIN_SCORE = 0.42f
         const val HIST_MS = 700L
         const val LDW_MARGIN = 0.12f
+        const val LC_RATE = 0.45f
         private val HOLD = listOf(Alert.LEAD_MOVED, Alert.GREEN_LIGHT)
     }
 }
