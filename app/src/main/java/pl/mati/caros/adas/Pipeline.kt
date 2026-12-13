@@ -42,6 +42,10 @@ object Pipeline {
         fun onFrame(f: OverlayView.Frame)
         fun onStatus(s: String)
         fun onSource(active: String)
+        /** klatka filmu w trybie testowym */
+        fun onVideoFrame(b: android.graphics.Bitmap) {}
+        /** autokalibracja: postęp 0..1 i podpowiedź; done = zakończona (horyzont zapisany) */
+        fun onCalib(progress: Float, hint: String, done: Boolean) {}
     }
 
     private lateinit var app: Context
@@ -54,6 +58,15 @@ object Pipeline {
     private lateinit var alerts: AlertPlayer
     private var detector: Detector? = null
     private val lanes = LaneDetector()
+    private val calib = pl.mati.caros.adas.core.AutoCalib()
+    @Volatile private var calibHorizon = -1f
+    private var video: VideoSource? = null
+    /** film do trybu testowego (null = kamera) */
+    @Volatile var videoUri: android.net.Uri? = null
+        private set
+    val videoPaused get() = video?.paused == true
+    val detectorInfo get() = detector?.info ?: "—"
+    val calibRunning get() = calib.running
     private val engine = AdasEngine()
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "adas").apply { priority = Thread.MAX_PRIORITY - 1 } }
     private val busy = AtomicBoolean(false)
@@ -93,8 +106,17 @@ object Pipeline {
         Ui.accent = prefs.accent
         speed = SpeedSource(app)
         alerts = AlertPlayer(app).apply { voice = prefs.voice }
+        reloadDetector()
+    }
+
+    /** (ponowne) wczytanie modelu – na wątku analizy, bo GPU wymaga jednego wątku */
+    fun reloadDetector() {
+        val model = prefs.model
+        val gpu = prefs.gpu
         worker.execute {
-            val d = Detector(app)
+            detector?.close()
+            detector = null
+            val d = Detector(app, model, gpu)
             detector = d
             d.error?.let { setStatus(it) }
         }
@@ -135,7 +157,7 @@ object Pipeline {
     fun settingsChanged() {
         cfgDirty = true
         alerts.voice = prefs.voice
-        if (running && prefs.source != startedSource && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() }
+        if (running && videoUri == null && prefs.source != startedSource && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() }
     }
 
     // ------------------------------------------------------------ podgląd
@@ -164,10 +186,65 @@ object Pipeline {
         if (s != null && active == "usb") try { h?.addSurface(s, false) } catch (_: Exception) {}
     }
 
+    // ------------------------------------------------------------ tryb testowy z filmu
+
+    /** Start testu z filmu (zastępuje kamerę, aż do [stopVideo]). */
+    fun startVideo(ctx: Context, uri: android.net.Uri) {
+        videoUri = uri
+        if (running) { stopCamera(); startCamera() } else AdasService.start(ctx, "app")
+    }
+
+    fun stopVideo() {
+        if (videoUri == null) return
+        videoUri = null
+        if (running) { stopCamera(); startCamera() }
+    }
+
+    fun toggleVideoPause() { video?.let { it.paused = !it.paused } }
+
+    private fun startVideoSource(uri: android.net.Uri) {
+        startedSource = "video"
+        setActive("video")
+        engine.reset(); lanes.reset()
+        setStatus("Test z filmu")
+        val v = VideoSource(app, uri,
+            sink = { data, w, h -> onVideoFrame(data, w, h) },
+            show = { b -> viewer?.onVideoFrame(b) },
+            onError = { e -> setStatus("Film: $e") })
+        video = v
+        v.start()
+    }
+
+    private fun onVideoFrame(data: ByteArray, w: Int, h: Int) {
+        if (active != "video") return
+        val need = w * h * 3 / 2
+        if (!busy.compareAndSet(false, true)) return
+        if (buf.size != need) buf = ByteArray(need)
+        System.arraycopy(data, 0, buf, 0, need)
+        worker.execute { process(buf, w, h) }
+    }
+
+    // ------------------------------------------------------------ autokalibracja
+
+    fun startAutoCalib() {
+        calibHorizon = prefs.horizon
+        calib.start(calibHorizon)
+        cfgDirty = true
+        main.post { viewer?.onCalib(0f, calib.hint, false) }
+    }
+
+    fun cancelAutoCalib() {
+        calib.cancel()
+        calibHorizon = -1f
+        cfgDirty = true
+        main.post { viewer?.onCalib(0f, "", true) }
+    }
+
     // ------------------------------------------------------------ kamera
 
     private fun startCamera() {
         if (startedSource.isNotEmpty()) return
+        videoUri?.let { startVideoSource(it); return }
         val src = prefs.source
         startedSource = src
         if (src != "phone") {
@@ -179,6 +256,8 @@ object Pipeline {
     }
 
     private fun stopCamera() {
+        video?.stop()
+        video = null
         phone?.stop()
         phone = null
         try { camHelper?.release() } catch (_: Exception) {}
@@ -290,18 +369,33 @@ object Pipeline {
             if (!running) return
             val t0 = SystemClock.elapsedRealtime()
             if (cfgDirty || cam == null || cam!!.w != w || cam!!.h != h) {
-                cam = prefs.cam(w, h); cfg = prefs.config(); cfgDirty = false
+                cam = prefs.cam(w, h, calibHorizon.takeIf { it > 0f }); cfg = prefs.config(); cfgDirty = false
             }
             val c = cam!!
-            val dets = detector?.detect(nv21, w, h) ?: emptyList()
+            val raw = detector?.detect(nv21, w, h) ?: emptyList()
+            // kolor sygnalizatorów
+            val dets = if (cfg.greenLight) raw.map { d -> if (d.isTrafficLight) d.copy(color = pl.mati.caros.adas.core.TrafficLight.classify(nv21, w, h, d)) else d } else raw
             val ln = lanes.process(nv21, w, h, c)
-            val kmh = speed.kmh
+            val kmh = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
+
+            if (calib.running) {
+                val nh = calib.feed(ln, kmh)
+                if (nh != null) { calibHorizon = nh; cfgDirty = true }
+                val done = !calib.running
+                if (done) {
+                    calib.result?.let { prefs.horizon = it }
+                    calibHorizon = -1f
+                }
+                val p = calib.progress; val hint = calib.hint
+                main.post { viewer?.onCalib(p, hint, done) }
+            }
             val st = engine.update(t0, kmh, ln, dets, c, cfg)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
 
             fpsN++
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }
-            val f = OverlayView.Frame(c, ln, dets, st, kmh, speed.source, fps, SystemClock.elapsedRealtime() - t0)
+            val src = if (active == "video") "TEST" else speed.source
+            val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0)
             lastFrame = f
             viewer?.onFrame(f)
             broadcast(f, force = st.fired.isNotEmpty())
@@ -344,6 +438,8 @@ object Pipeline {
             .putExtra("fps", f?.fps ?: 0f)
             .putExtra("speedSrc", f?.speedSrc ?: "")
             .putExtra("version", BuildConfig.VERSION_NAME)
+            .putExtra("light", st?.light?.color ?: 0)
+            .putExtra("test", active == "video")
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }
 

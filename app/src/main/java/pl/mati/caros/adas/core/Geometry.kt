@@ -40,14 +40,16 @@ data class Pt(val x: Float, val y: Float)
 
 /** Wykrycie z sieci: współrzędne w pikselach klatki */
 data class Det(
-    val cls: Int,          // COCO: 0 person, 1 bicycle, 2 car, 3 motorcycle, 5 bus, 7 truck
+    val cls: Int,          // COCO: 0 person, 1 bicycle, 2 car, 3 motorcycle, 5 bus, 7 truck, 9 traffic light
     val score: Float,
     val left: Float, val top: Float, val right: Float, val bottom: Float,
+    val color: Int = 0,    // sygnalizator: TrafficLight.RED / YELLOW / GREEN
 ) {
     val width get() = right - left
     val cxPx get() = (left + right) / 2f
     val isVehicle get() = cls == 2 || cls == 3 || cls == 5 || cls == 7
     val isVulnerable get() = cls == 0 || cls == 1
+    val isTrafficLight get() = cls == 9
     fun iou(o: Det): Float {
         val ix = (minOf(right, o.right) - maxOf(left, o.left)).coerceAtLeast(0f)
         val iy = (minOf(bottom, o.bottom) - maxOf(top, o.top)).coerceAtLeast(0f)

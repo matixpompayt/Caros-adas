@@ -37,7 +37,7 @@ object Ui {
 
 /** Proste ikony rysowane ścieżkami (zaokrąglone linie jak Material Rounded). */
 object Icons {
-    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR }
+    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT }
 
     private val path = Path()
 
@@ -81,6 +81,14 @@ object Icons {
                 c.drawLine(cx, cy + h * 0.8f, cx, cy - h * 0.75f, p)
                 c.drawLine(cx - h * 0.55f, cy - h * 0.2f, cx, cy - h * 0.75f, p)
                 c.drawLine(cx + h * 0.55f, cy - h * 0.2f, cx, cy - h * 0.75f, p)
+            }
+            Kind.LIGHT -> {
+                c.drawRoundRect(cx - h * 0.42f, cy - h * 0.9f, cx + h * 0.42f, cy + h * 0.9f, h * 0.3f, h * 0.3f, p)
+                c.drawCircle(cx, cy - h * 0.5f, h * 0.18f, p)
+                c.drawCircle(cx, cy, h * 0.18f, p)
+                p.style = Paint.Style.FILL
+                c.drawCircle(cx, cy + h * 0.5f, h * 0.2f, p)
+                p.style = Paint.Style.STROKE
             }
             Kind.GEAR -> {
                 c.drawCircle(cx, cy, h * 0.32f, p)

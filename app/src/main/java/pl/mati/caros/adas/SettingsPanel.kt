@@ -31,6 +31,15 @@ class SettingsPanel(
     }
     private val tinted = ArrayList<View>()
     private val choices = ArrayList<() -> Unit>()
+    private val syncs = ArrayList<() -> Unit>()
+
+    /** akcje ustawiane przez ekran */
+    var onPickVideo: () -> Unit = {}
+    var onAutoCalib: () -> Unit = {}
+    var onModelChange: () -> Unit = {}
+    private val calibStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); visibility = View.GONE }
+    private val calibBtn = button(ctx, primary = false)
+    private val detInfo = TextView(ctx).apply { setTextColor(Ui.DIM); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }
 
     private val updStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); typeface = Ui.BODY }
     private val updBar = android.widget.ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; visibility = View.GONE }
@@ -58,8 +67,17 @@ class SettingsPanel(
 
         section("Obraz z kamery", "Auto: kamera USB, gdy jest podłączona – inaczej tylna kamera telefonu.") {
             choice(it, listOf("auto" to "Auto", "usb" to "Kamera USB", "phone" to "Telefon"), { p.source }, { v -> p.source = v })
+            it.addView(button(context, primary = false).apply {
+                text = "Test z filmu…"; setOnClickListener { onPickVideo() }
+                tinted += this
+            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10); bottomMargin = px(4) })
         }
-        section("Kalibracja kamery", "Na prostej, auto na środku pasa: ustaw tak, żeby prowadnice (pas 3,5 m i 5/10/20/30 m) pokryły się z drogą.") {
+        section("Kalibracja kamery", "Automatycznie: jedź prosto środkiem pasa (od 30 km/h) – horyzont ustawi się sam. Ręcznie: prowadnice (pas 3,5 m i 5/10/20/30 m) mają się pokryć z drogą.") {
+            calibBtn.text = "Automatyczna kalibracja"
+            calibBtn.setOnClickListener { onAutoCalib() }
+            tinted += calibBtn
+            it.addView(calibBtn, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10) })
+            it.addView(calibStatus, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(6) })
             slider(it, "Horyzont", p::horizon, 0.25f, 0.75f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
             slider(it, "Początek maski", p::bonnet, 0.55f, 1.0f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
             slider(it, "Kąt widzenia (poziomo)", p::hfov, 50f, 160f, 1f) { v -> "${v.roundToInt()}°" }
@@ -74,6 +92,12 @@ class SettingsPanel(
             toggle(it, "Ostrzeżenie o odstępie", p::headway)
             toggle(it, "Piesi i rowerzyści", p::pedestrians)
             toggle(it, "Auto przed tobą ruszyło", p::stopGo)
+            toggle(it, "Zielone światło – ruszaj", p::greenLight)
+        }
+        section("Wykrywanie", "Dokładny (EfficientDet) lepiej widzi daleko i światła, ale potrzebuje GPU. Auto wybiera sam.") {
+            choice(it, listOf("auto" to "Auto", "fast" to "Szybki", "accurate" to "Dokładny"), { p.model }, { v -> p.model = v; onModelChange() })
+            toggle(it, "Używaj GPU", p::gpu) { onModelChange() }
+            it.addView(detInfo, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(4) })
         }
         section("Inne", null) {
             toggle(it, "Komunikaty głosowe", p::voice)
@@ -97,6 +121,26 @@ class SettingsPanel(
     }
 
     fun release() { UpdateManager.removeListener(updListener) }
+
+    /** odśwież suwaki po zmianie z zewnątrz (np. autokalibracja) */
+    fun refreshValues() { syncs.forEach { it() } }
+
+    fun setDetectorInfo(s: String) { detInfo.text = "Teraz: $s" }
+
+    /** postęp autokalibracji; null = nie działa */
+    fun setCalib(progress: Float?, hint: String, result: String? = null) {
+        if (progress == null) {
+            calibBtn.text = "Automatyczna kalibracja"
+            calibStatus.visibility = if (result != null) View.VISIBLE else View.GONE
+            calibStatus.text = result ?: ""
+            calibStatus.setTextColor(Ui.accent)
+        } else {
+            calibBtn.text = "Przerwij kalibrację"
+            calibStatus.visibility = View.VISIBLE
+            calibStatus.setTextColor(Ui.MUTED)
+            calibStatus.text = "${(progress * 100).roundToInt()}% · $hint"
+        }
+    }
 
     private fun renderUpdate(s: UpdateManager.State) {
         val ctx = context
@@ -191,16 +235,20 @@ class SettingsPanel(
             })
         }
         tinted += sb
+        syncs += {
+            sb.progress = ((prop.get() - min) / step).roundToInt().coerceIn(0, steps)
+            value.text = fmt(prop.get())
+        }
         parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12) })
         parent.addView(sb, LinearLayout.LayoutParams(-1, px(40)))
     }
 
-    private fun toggle(parent: LinearLayout, label: String, prop: KMutableProperty0<Boolean>) {
+    private fun toggle(parent: LinearLayout, label: String, prop: KMutableProperty0<Boolean>, extra: (() -> Unit)? = null) {
         val sw = Switch(context).apply {
             text = label; typeface = Ui.BODY; setTextColor(Ui.TEXT); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
             gravity = Gravity.CENTER_VERTICAL
             isChecked = prop.get()
-            setOnCheckedChangeListener { _, c -> prop.set(c); onChange() }
+            setOnCheckedChangeListener { _, c -> prop.set(c); onChange(); extra?.invoke() }
         }
         tinted += sw
         parent.addView(sw, LinearLayout.LayoutParams(-1, px(56)))

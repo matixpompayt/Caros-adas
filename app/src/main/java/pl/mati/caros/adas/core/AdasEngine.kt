@@ -8,6 +8,7 @@ enum class Alert(val text: String, val priority: Int) {
     LDW_LEFT("Zjeżdżasz z pasa ←", 60),
     LDW_RIGHT("Zjeżdżasz z pasa →", 60),
     HEADWAY("Za blisko – zachowaj odstęp", 40),
+    GREEN_LIGHT("Zielone – ruszaj", 35),
     LEAD_MOVED("Auto przed tobą ruszyło", 30),
 }
 
@@ -19,6 +20,7 @@ data class AdasConfig(
     val headway: Boolean = true,
     val pedestrians: Boolean = true,
     val stopGo: Boolean = true,
+    val greenLight: Boolean = true,
     val carHalfWidth: Float = 0.9f, // Touran ~1.79 m
 )
 
@@ -26,6 +28,7 @@ data class Lead(val det: Det, val distM: Float, val lateralM: Float, val ttcS: F
 
 class AdasState(
     val lead: Lead?,
+    val light: Det?,            // sygnalizator przed nami (z kolorem)
     val active: Set<Alert>,     // co pokazać na ekranie teraz
     val fired: Set<Alert>,      // co ma zabrzmieć w tej klatce (z uwzględnieniem cooldownu)
     val leftGapM: Float?,       // odległość lewego boku auta od lewej linii
@@ -46,9 +49,16 @@ class AdasEngine {
     private var leadLostSince = -1L
     private var stopGoArmed = true
 
+    // światła
+    private var redMs = 0L
+    private var greenFrames = 0
+    private var lastT = -1L
+    private var lightArmed = false
+
     fun reset() {
         widthHist.clear(); prevLead = null; streak.clear(); headwaySince = -1L
         stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true
+        redMs = 0L; greenFrames = 0; lastT = -1L; lightArmed = false
     }
 
     fun update(
@@ -108,6 +118,12 @@ class AdasEngine {
             if (rGap != null && rGap < LDW_MARGIN) wanted += Alert.LDW_RIGHT
         }
 
+        // ---------- światła: stoisz na czerwonym, zapala się zielone ----------
+        val light = pickLight(dets, cam)
+        val dt = if (lastT < 0) 0L else (tMs - lastT).coerceIn(0L, 500L)
+        lastT = tMs
+        if (cfg.greenLight && speedKmh != null) greenLight(dt, speedKmh, light)?.let { wanted += it }
+
         // ---------- stop & go ----------
         if (cfg.stopGo && speedKmh != null) stopAndGo(tMs, speedKmh, lead)?.let { wanted += it }
 
@@ -123,7 +139,40 @@ class AdasEngine {
                 if (tMs - last > cooldownMs(a)) { fired += a; lastFired[a] = tMs }
             }
         }
-        return AdasState(lead, active, fired, lGap, rGap)
+        // zdarzenia jednorazowe (ruszył, zielone) – na ekranie jeszcze przez chwilę
+        for (a in HOLD) lastFired[a]?.let { if (tMs - it < 3000) active += a }
+        return AdasState(lead, light, active, fired, lGap, rGap)
+    }
+
+    /** największy sygnalizator w środkowej części kadru, nad horyzontem / blisko niego */
+    private fun pickLight(dets: List<Det>, cam: Cam): Det? {
+        var best: Det? = null
+        var area = 0f
+        for (d in dets) {
+            if (!d.isTrafficLight || d.score < 0.35f) continue
+            if (d.cxPx < cam.w * 0.15f || d.cxPx > cam.w * 0.85f) continue
+            if (d.bottom > cam.yh + 0.12f * cam.h) continue
+            val a = d.width * (d.bottom - d.top)
+            if (a > area) { area = a; best = d }
+        }
+        return best
+    }
+
+    private fun greenLight(dt: Long, kmh: Float, light: Det?): Alert? {
+        if (kmh > 8f) { redMs = 0L; greenFrames = 0; lightArmed = false; return null }
+        if (kmh > 3f) return null
+        when (light?.color) {
+            TrafficLight.RED, TrafficLight.YELLOW -> {
+                greenFrames = 0
+                redMs += dt
+                if (redMs > 1200) lightArmed = true
+            }
+            TrafficLight.GREEN -> {
+                if (lightArmed && ++greenFrames >= 2) { lightArmed = false; redMs = 0L; greenFrames = 0; return Alert.GREEN_LIGHT }
+            }
+            else -> {}
+        }
+        return null
     }
 
     private fun stopAndGo(tMs: Long, kmh: Float, lead: Lead?): Alert? {
@@ -192,11 +241,13 @@ class AdasEngine {
         Alert.LDW_LEFT, Alert.LDW_RIGHT -> 3000L
         Alert.HEADWAY -> 15000L
         Alert.LEAD_MOVED -> 5000L
+        Alert.GREEN_LIGHT -> 5000L
     }
 
     companion object {
         const val MIN_SCORE = 0.42f
         const val HIST_MS = 700L
         const val LDW_MARGIN = 0.12f
+        private val HOLD = listOf(Alert.LEAD_MOVED, Alert.GREEN_LIGHT)
     }
 }

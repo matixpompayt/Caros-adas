@@ -15,6 +15,11 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import kotlin.math.roundToInt
 import androidx.camera.view.PreviewView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -34,6 +39,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gear: GearButton
     private lateinit var surface: SurfaceView
     private lateinit var previewView: PreviewView
+    private lateinit var videoView: ImageView
+    private lateinit var testBar: LinearLayout
+    private lateinit var testSpeedText: TextView
+    private lateinit var testPause: TextView
+    private var calibResult: String? = null
+
+    private val pickVideo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+            if (panel.visibility == View.VISIBLE) togglePanel()
+            Pipeline.startVideo(this, uri)
+        }
+    }
 
     private val viewer = object : Pipeline.Viewer {
         override fun onFrame(f: OverlayView.Frame) {
@@ -46,11 +64,34 @@ class MainActivity : AppCompatActivity() {
             overlay.invalidate()
         }
 
+        override fun onVideoFrame(b: android.graphics.Bitmap) {
+            runOnUiThread { videoView.setImageBitmap(b) }
+        }
+
+        override fun onCalib(progress: Float, hint: String, done: Boolean) {
+            if (done) {
+                calibResult = if (progress >= 1f) "Horyzont ustawiony: ${(prefs.horizon * 100).roundToInt()}%" else null
+                panel.setCalib(null, "", calibResult)
+                panel.refreshValues()
+                overlay.calibCam = prefs.cam(Pipeline.FRAME_W, Pipeline.FRAME_H)
+                overlay.notice = calibResult ?: ""
+                overlay.postDelayed({ if (overlay.notice == calibResult) { overlay.notice = ""; overlay.invalidate() } }, 5000)
+            } else {
+                panel.setCalib(progress, hint)
+                overlay.notice = "Kalibracja ${(progress * 100).roundToInt()}% · $hint"
+            }
+            overlay.invalidate()
+        }
+
         override fun onSource(active: String) {
             val usb = active == "usb"
+            val vid = active == "video"
             surface.visibility = if (usb) View.VISIBLE else View.GONE
             previewView.visibility = if (active == "phone") View.VISIBLE else View.GONE
-            overlay.fillCrop = !usb
+            videoView.visibility = if (vid) View.VISIBLE else View.GONE
+            testBar.visibility = if (vid) View.VISIBLE else View.GONE
+            if (!vid) videoView.setImageDrawable(null)
+            overlay.fillCrop = active == "phone"
             if (active.isEmpty()) overlay.frame = null
             overlay.invalidate()
         }
@@ -78,13 +119,27 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         camContainer.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+        videoView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
+        camContainer.addView(videoView, FrameLayout.LayoutParams(-1, -1))
 
         overlay = OverlayView(this).apply { showDebug = prefs.showDebug; status = Pipeline.status }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
 
         val dp = resources.displayMetrics.density
         Ui.accent = prefs.accent
-        panel = SettingsPanel(this, prefs, { onSettingsChanged() }, { togglePanel() }).apply { visibility = View.GONE }
+        panel = SettingsPanel(this, prefs, { onSettingsChanged() }, { togglePanel() }).apply {
+            visibility = View.GONE
+            onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
+            onAutoCalib = {
+                if (Pipeline.calibRunning) Pipeline.cancelAutoCalib() else { Pipeline.startAutoCalib(); togglePanel() }
+            }
+            onModelChange = {
+                Pipeline.reloadDetector()
+                setDetectorInfo("wczytuję…")
+                postDelayed({ setDetectorInfo(Pipeline.detectorInfo) }, 2500)
+            }
+            setDetectorInfo(Pipeline.detectorInfo)
+        }
         root.addView(panel, FrameLayout.LayoutParams((420 * dp).toInt(), -1, Gravity.END).apply {
             val m = (16 * dp).toInt(); setMargins(m, m, m, m)
         })
@@ -93,8 +148,43 @@ class MainActivity : AppCompatActivity() {
         root.addView(gear, FrameLayout.LayoutParams((64 * dp).toInt(), (64 * dp).toInt(), Gravity.BOTTOM or Gravity.END).apply {
             val m = (24 * dp).toInt(); setMargins(m, m, m, m)
         })
+        testBar = buildTestBar(dp)
+        root.addView(testBar, FrameLayout.LayoutParams(-2, (60 * dp).toInt(), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = (24 * dp).toInt()
+        })
         updateFeatures()
         return root
+    }
+
+    /** pasek trybu testowego: pauza, prędkość symulowana, koniec */
+    private fun buildTestBar(dp: Float): LinearLayout {
+        fun btn(t: String, accent: Boolean = false) = TextView(this).apply {
+            text = t; typeface = Ui.MEDIUM; gravity = Gravity.CENTER; textSize = 16f
+            setTextColor(if (accent) Ui.accent else Ui.TEXT)
+            setPadding((16 * dp).toInt(), 0, (16 * dp).toInt(), 0)
+        }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            background = android.graphics.drawable.GradientDrawable().apply { setColor(Ui.PANEL); cornerRadius = 30 * dp; setStroke((1 * dp).toInt(), Ui.BORDER) }
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+        }
+        bar.addView(btn("TEST", accent = true).apply { typeface = Ui.NUM })
+        testPause = btn("Pauza").apply { setOnClickListener { Pipeline.toggleVideoPause(); text = if (Pipeline.videoPaused) "Dalej" else "Pauza" } }
+        bar.addView(testPause, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(btn("−").apply { textSize = 24f; setOnClickListener { changeTestSpeed(-10f) } }, LinearLayout.LayoutParams(-2, -1))
+        testSpeedText = btn("").apply { typeface = Ui.NUM; textSize = 20f }
+        bar.addView(testSpeedText, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(btn("+").apply { textSize = 24f; setOnClickListener { changeTestSpeed(10f) } }, LinearLayout.LayoutParams(-2, -1))
+        bar.addView(btn("Zakończ", accent = true).apply { setOnClickListener { Pipeline.stopVideo(); testPause.text = "Pauza" } }, LinearLayout.LayoutParams(-2, -1))
+        changeTestSpeed(0f)
+        return bar
+    }
+
+    private fun changeTestSpeed(d: Float) {
+        prefs.testSpeed = (prefs.testSpeed + d).coerceIn(0f, 150f)
+        testSpeedText.text = "${prefs.testSpeed.roundToInt()} km/h"
     }
 
     private fun togglePanel() {
@@ -115,7 +205,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateFeatures() {
-        overlay.features = listOf("Kolizja" to prefs.fcw, "Pas" to prefs.ldw, "Odstęp" to prefs.headway, "Piesi" to prefs.pedestrians)
+        overlay.features = listOf("Kolizja" to prefs.fcw, "Pas" to prefs.ldw, "Odstęp" to prefs.headway, "Piesi" to prefs.pedestrians, "Światła" to prefs.greenLight)
     }
 
     /** akcent z CAR OS: sendBroadcast(Intent("pl.mati.caros.THEME").putExtra("accent", argb)) */

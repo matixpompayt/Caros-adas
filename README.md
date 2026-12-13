@@ -10,6 +10,12 @@ Asystent kierowcy dla radia Android (TopWay TS / Junsun, Android 10) z kamerą U
 
 Tylko ostrzega (dźwięk + obraz). Nie zastępuje uwagi kierowcy.
 
+## Nowe w 0.1-beta
+- **Test z filmu** (⚙ → Obraz z kamery): nagranie z jazdy odtwarzane jak kamera, prędkość ustawiasz na pasku TEST.
+- **Automatyczna kalibracja** horyzontu z linii pasa (jedź prosto środkiem pasa, od 30 km/h).
+- **Zielone światło – ruszaj**: stoisz na czerwonym, zapala się zielone.
+- **Wykrywanie**: Szybki (SSD MobileNet) / Dokładny (EfficientDet-Lite0) / Auto, opcjonalnie na GPU.
+
 ## Źródło obrazu
 ⚙ → Obraz z kamery: **Auto** (kamera USB, gdy podłączona, inaczej tylna kamera telefonu), **Kamera USB**, **Telefon**.
 

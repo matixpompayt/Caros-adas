@@ -8,3 +8,5 @@ __pycache__/
 *.pyc
 app/src/main/assets/detect.tflite
 app/src/main/assets/labelmap.txt
+app/src/main/assets/efficientdet_lite0_int8.tflite
+app/src/main/assets/efficientdet_lite0_fp16.tflite

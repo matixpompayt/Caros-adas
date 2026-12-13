@@ -37,6 +37,15 @@ class Prefs(ctx: Context) {
     var voice by b("voice", true)
     var showDebug by b("debug", false)
     var autoUpdate by b("autoUpdate", true)
+    var greenLight by b("greenLight", true)
+    var gpu by b("gpu", true)
+    /** prędkość w teście z filmu [km/h] */
+    var testSpeed by f("testSpeed", 80f)
+
+    /** model detekcji: "auto", "fast" (SSD), "accurate" (EfficientDet) */
+    var model: String
+        get() = sp.getString("model", "auto") ?: "auto"
+        set(v) { sp.edit().putString("model", v).apply() }
 
     /** źródło obrazu: "auto" (USB gdy podłączona, inaczej telefon), "usb", "phone" */
     var source: String
@@ -47,10 +56,10 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("accent", Ui.DEFAULT_ACCENT)
         set(v) { sp.edit().putInt("accent", v).apply() }
 
-    fun cam(w: Int, h: Int) = Cam(w, h, hfov, horizon, bonnet, camHeight, camOffset)
+    fun cam(w: Int, h: Int, horizonOverride: Float? = null) = Cam(w, h, hfov, horizonOverride ?: horizon, bonnet, camHeight, camOffset)
 
     fun config() = AdasConfig(
         fcw = fcw, fcwTtc = fcwTtc, ldw = ldw, ldwMinKmh = ldwMinKmh,
-        headway = headway, pedestrians = pedestrians, stopGo = stopGo,
+        headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight,
     )
 }

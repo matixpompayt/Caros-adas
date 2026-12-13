@@ -75,4 +75,6 @@ dependencies {
     implementation("androidx.camera:camera-view:1.3.4")
     // TensorFlow Lite – detekcja aut / pieszych
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.14.0")
+    implementation("org.tensorflow:tensorflow-lite-gpu-api:2.14.0")
 }

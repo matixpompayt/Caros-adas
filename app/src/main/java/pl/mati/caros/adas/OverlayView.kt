@@ -14,6 +14,7 @@ import pl.mati.caros.adas.core.Cam
 import pl.mati.caros.adas.core.Det
 import pl.mati.caros.adas.core.LaneDetector
 import pl.mati.caros.adas.core.LaneLine
+import pl.mati.caros.adas.core.TrafficLight
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.roundToInt
@@ -120,6 +121,12 @@ class OverlayView(ctx: Context) : View(ctx) {
                 isLead && Alert.HEADWAY in st.active -> Ui.AMBER
                 isLead -> Ui.accent
                 d.isVulnerable -> if (Alert.PEDESTRIAN in st.active) Ui.DANGER else Ui.TEXT2
+                d.isTrafficLight -> when (d.color) {
+                    TrafficLight.RED -> Ui.DANGER
+                    TrafficLight.YELLOW -> Ui.AMBER
+                    TrafficLight.GREEN -> Ui.GREEN
+                    else -> Ui.alpha(Ui.TEXT2, 0.55f)
+                }
                 else -> Ui.alpha(Ui.TEXT2, 0.55f)
             }
             rect.set((ox + d.left * sx), (oy + d.top * sy), (ox + d.right * sx), (oy + d.bottom * sy))
@@ -250,6 +257,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> Icons.Kind.LANE
             Alert.HEADWAY -> Icons.Kind.GAP
             Alert.LEAD_MOVED -> Icons.Kind.GO
+            Alert.GREEN_LIGHT -> Icons.Kind.LIGHT
         }
         val title = when (a) {
             Alert.FCW -> "Uwaga – kolizja!"
@@ -257,6 +265,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> "Zjeżdżasz z pasa"
             Alert.HEADWAY -> "Za blisko"
             Alert.LEAD_MOVED -> "Auto przed tobą ruszyło"
+            Alert.GREEN_LIGHT -> "Zielone światło"
         }
         val value = when (a) {
             Alert.FCW -> "Hamuj" + (st.lead?.let { " · ${it.distM.roundToInt()} m" } ?: "")
@@ -264,7 +273,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.LDW_LEFT -> "← lewa linia"
             Alert.LDW_RIGHT -> "prawa linia →"
             Alert.HEADWAY -> st.lead?.headwayS?.let { String.format(pl, "%.1f s odstępu", it) } ?: "Zachowaj odstęp"
-            Alert.LEAD_MOVED -> "Ruszaj"
+            Alert.LEAD_MOVED, Alert.GREEN_LIGHT -> "Ruszaj"
         }
 
         tx.typeface = Ui.MEDIUM; tx.textSize = 20 * sp

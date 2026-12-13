@@ -27,6 +27,12 @@ jobs:
       - name: Model TFLite
         run: bash tools/get_model.sh
 
+      - name: Model info
+        continue-on-error: true
+        run: |
+          pip install -q ai-edge-litert || true
+          python3 tools/model_info.py
+
       - name: Build release APK
         run: |
           chmod +x gradlew

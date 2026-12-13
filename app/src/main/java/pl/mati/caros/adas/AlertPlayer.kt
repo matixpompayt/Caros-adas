@@ -38,7 +38,7 @@ class AlertPlayer(ctx: Context) {
                     tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
                 }
                 Alert.HEADWAY -> tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
-                Alert.LEAD_MOVED -> tone?.startTone(ToneGenerator.TONE_PROP_PROMPT, 400)
+                Alert.LEAD_MOVED, Alert.GREEN_LIGHT -> tone?.startTone(ToneGenerator.TONE_PROP_PROMPT, 400)
             }
             if (voice && ttsReady) {
                 val text = when (a) {
@@ -47,6 +47,7 @@ class AlertPlayer(ctx: Context) {
                     Alert.LDW_LEFT, Alert.LDW_RIGHT -> null   // przy pasie sam dźwięk, mowa by męczyła
                     Alert.HEADWAY -> "Zachowaj odstęp"
                     Alert.LEAD_MOVED -> "Ruszaj"
+                    Alert.GREEN_LIGHT -> "Zielone"
                 }
                 if (text != null) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas") }, 450)
             }
