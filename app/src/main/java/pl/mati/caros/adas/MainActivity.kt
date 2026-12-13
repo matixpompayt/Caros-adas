@@ -10,21 +10,20 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
-import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.jiangdg.ausbc.MultiCameraClient
-import com.jiangdg.ausbc.base.CameraActivity
-import com.jiangdg.ausbc.callback.ICameraStateCallBack
-import com.jiangdg.ausbc.callback.IPreviewDataCallBack
-import com.jiangdg.ausbc.camera.bean.CameraRequest
-import com.jiangdg.ausbc.render.env.RotateType
-import com.jiangdg.ausbc.widget.AspectRatioTextureView
-import com.jiangdg.ausbc.widget.IAspectRatio
+import android.hardware.usb.UsbDevice
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.appcompat.app.AppCompatActivity
+import com.herohan.uvcapp.CameraException
+import com.herohan.uvcapp.CameraHelper
+import com.herohan.uvcapp.ICameraHelper
+import com.serenegiant.usb.IFrameCallback
+import com.serenegiant.usb.UVCCamera
 import pl.mati.caros.adas.core.AdasConfig
 import pl.mati.caros.adas.core.AdasEngine
 import pl.mati.caros.adas.core.Cam
@@ -32,7 +31,7 @@ import pl.mati.caros.adas.core.LaneDetector
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-class MainActivity : CameraActivity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var prefs: Prefs
     private lateinit var root: FrameLayout
@@ -40,7 +39,10 @@ class MainActivity : CameraActivity() {
     private lateinit var overlay: OverlayView
     private lateinit var panel: SettingsPanel
     private lateinit var gear: GearButton
-    private var textureView: AspectRatioTextureView? = null
+    private lateinit var surface: SurfaceView
+    private var camHelper: ICameraHelper? = null
+    @Volatile private var frameW = FRAME_W
+    @Volatile private var frameH = FRAME_H
 
     private lateinit var speed: SpeedSource
     private lateinit var alerts: AlertPlayer
@@ -58,12 +60,19 @@ class MainActivity : CameraActivity() {
 
     // ------------------------------------------------------------ UI
 
-    override fun getRootView(layoutInflater: LayoutInflater): View {
+    private fun buildUi(): View {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         prefs = Prefs(this)
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         camContainer = FrameLayout(this)
         root.addView(camContainer, FrameLayout.LayoutParams(-1, -1))
+        surface = SurfaceView(this)
+        surface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(h: SurfaceHolder) { camHelper?.addSurface(h.surface, false) }
+            override fun surfaceChanged(h: SurfaceHolder, format: Int, width: Int, height: Int) {}
+            override fun surfaceDestroyed(h: SurfaceHolder) { camHelper?.removeSurface(h.surface) }
+        })
+        camContainer.addView(surface, FrameLayout.LayoutParams(-1, -1))
 
         overlay = OverlayView(this).apply { showDebug = prefs.showDebug; status = "Podłącz kamerę USB…" }
         root.addView(overlay, FrameLayout.LayoutParams(-1, -1))
@@ -82,23 +91,6 @@ class MainActivity : CameraActivity() {
         updateFeatures()
         return root
     }
-
-    override fun getCameraView(): IAspectRatio {
-        return textureView ?: AspectRatioTextureView(this).also { textureView = it }
-    }
-
-    override fun getCameraViewContainer(): ViewGroup = camContainer
-
-    override fun getCameraRequest(): CameraRequest = CameraRequest.Builder()
-        .setPreviewWidth(FRAME_W)
-        .setPreviewHeight(FRAME_H)
-        .setRenderMode(CameraRequest.RenderMode.OPENGL)
-        .setDefaultRotateType(RotateType.ANGLE_0)
-        .setAudioSource(CameraRequest.AudioSource.NONE)
-        .setAspectRatioShow(false)
-        .setCaptureRawImage(false)
-        .setRawPreviewData(false)
-        .create()
 
     private fun togglePanel() {
         val show = panel.visibility != View.VISIBLE
@@ -135,7 +127,7 @@ class MainActivity : CameraActivity() {
 
     // ------------------------------------------------------------ cykl życia
 
-    override fun initData() {
+    private fun initData() {
         speed = SpeedSource(this)
         alerts = AlertPlayer(this).apply { voice = prefs.voice }
         worker.execute {
@@ -148,6 +140,8 @@ class MainActivity : CameraActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        setContentView(buildUi())
+        initData()
         hideSystemBars()
     }
 
@@ -167,16 +161,18 @@ class MainActivity : CameraActivity() {
         super.onStart()
         if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) speed.start()
         ContextCompat.registerReceiver(this, themeReceiver, IntentFilter(THEME_ACTION), ContextCompat.RECEIVER_EXPORTED)
+        if (hasPerm(Manifest.permission.CAMERA)) startCamera()
     }
 
     override fun onStop() {
         speed.stop()
         try { unregisterReceiver(themeReceiver) } catch (_: Exception) {}
+        stopCamera()
         super.onStop()
     }
 
-    override fun clear() {
-        super.clear()
+    override fun onDestroy() {
+        super.onDestroy()
         alerts.release()
         worker.execute { detector?.close() }
         worker.shutdown()
@@ -194,34 +190,63 @@ class MainActivity : CameraActivity() {
         if (requestCode != REQ_PERM) return
         if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) speed.start()
         // Android 9/10: kamera UVC nie otworzy się bez uprawnienia CAMERA – po jego nadaniu startujemy od nowa
-        if (permissions.contains(Manifest.permission.CAMERA) && hasPerm(Manifest.permission.CAMERA) && !isCameraOpened()) recreate()
+        if (hasPerm(Manifest.permission.CAMERA)) startCamera()
     }
 
     // ------------------------------------------------------------ kamera
 
-    override fun onCameraState(self: MultiCameraClient.ICamera, code: ICameraStateCallBack.State, msg: String?) {
-        when (code) {
-            ICameraStateCallBack.State.OPENED -> {
-                overlay.status = detector?.error ?: ""
-                engine.reset(); lanes.reset()
-                self.addPreviewDataCallBack(frameCallback)
-            }
-            ICameraStateCallBack.State.CLOSED -> { overlay.status = "Kamera odłączona"; overlay.frame = null }
-            ICameraStateCallBack.State.ERROR -> { overlay.status = "Błąd kamery: ${msg ?: "?"}"; overlay.frame = null }
-        }
-        overlay.invalidate()
+    private fun startCamera() {
+        if (camHelper != null) return
+        camHelper = CameraHelper().apply { setStateCallback(stateCallback) }
+        // kamera już podłączona -> od razu
+        camHelper?.deviceList?.firstOrNull()?.let { camHelper?.selectDevice(it) }
     }
 
-    private val frameCallback = object : IPreviewDataCallBack {
-        override fun onPreviewData(data: ByteArray?, width: Int, height: Int, format: IPreviewDataCallBack.DataFormat) {
-            if (data == null || format != IPreviewDataCallBack.DataFormat.NV21) return
-            val need = width * height * 3 / 2
-            if (data.size < need) return
-            if (!busy.compareAndSet(false, true)) return       // poprzednia klatka jeszcze liczona – pomijamy
-            if (buf.size != need) buf = ByteArray(need)
-            System.arraycopy(data, 0, buf, 0, need)
-            worker.execute { process(buf, width, height) }
+    private fun stopCamera() {
+        camHelper?.release()
+        camHelper = null
+    }
+
+    private val stateCallback = object : ICameraHelper.StateCallback {
+        override fun onAttach(device: UsbDevice) { camHelper?.selectDevice(device) }
+
+        override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) { camHelper?.openCamera() }
+
+        override fun onCameraOpen(device: UsbDevice) {
+            val h = camHelper ?: return
+            h.startPreview()
+            h.previewSize?.let { frameW = it.width; frameH = it.height }
+            h.addSurface(surface.holder.surface, false)
+            h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
+            engine.reset(); lanes.reset()
+            runOnUiThread { overlay.status = detector?.error ?: ""; overlay.invalidate() }
         }
+
+        override fun onCameraClose(device: UsbDevice) {
+            camHelper?.removeSurface(surface.holder.surface)
+            runOnUiThread { overlay.status = "Kamera odłączona"; overlay.frame = null; overlay.invalidate() }
+        }
+
+        override fun onDeviceClose(device: UsbDevice) {}
+        override fun onDetach(device: UsbDevice) {
+            runOnUiThread { overlay.status = "Podłącz kamerę USB…"; overlay.frame = null; overlay.invalidate() }
+        }
+        override fun onCancel(device: UsbDevice) {
+            runOnUiThread { overlay.status = "Brak zgody na kamerę USB"; overlay.invalidate() }
+        }
+        override fun onError(device: UsbDevice?, e: CameraException?) {
+            runOnUiThread { overlay.status = "Błąd kamery: ${e?.message ?: "?"}"; overlay.frame = null; overlay.invalidate() }
+        }
+    }
+
+    private val frameCallback = IFrameCallback { frame ->
+        val w = frameW; val h = frameH
+        val need = w * h * 3 / 2
+        if (frame.remaining() < need) return@IFrameCallback
+        if (!busy.compareAndSet(false, true)) return@IFrameCallback    // poprzednia klatka jeszcze liczona – pomijamy
+        if (buf.size != need) buf = ByteArray(need)
+        frame.get(buf, 0, need)
+        worker.execute { process(buf, w, h) }
     }
 
     private var cam: Cam? = null

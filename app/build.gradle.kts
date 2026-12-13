@@ -60,8 +60,8 @@ android {
 dependencies {
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.appcompat:appcompat:1.6.1")
-    // kamera USB (UVC)
-    implementation("com.github.jiangdongguo.AndroidUSBCamera:libausbc:3.3.3")
+    // kamera USB (UVC) – Maven Central
+    implementation("com.herohan:UVCAndroid:1.0.13")
     // TensorFlow Lite – detekcja aut / pieszych
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
 }

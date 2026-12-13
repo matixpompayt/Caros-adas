@@ -11,8 +11,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // biblioteka kamer USB (UVC) – AndroidUSBCamera
-        maven("https://jitpack.io")
     }
 }
 
