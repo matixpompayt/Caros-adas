@@ -1,5 +1,6 @@
 package pl.mati.caros.adas
 
+import android.content.Context
 import android.util.Size
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -14,50 +15,71 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.Executors
 
-/** Tylna kamera telefonu (CameraX): podgląd + klatki YUV do analizy (~640x480, 4:3). */
+/**
+ * Tylna kamera telefonu (CameraX): klatki YUV do analizy (~640x480, 4:3) – działa też w tle (w usłudze),
+ * a podgląd ([setPreview]) dochodzi tylko, gdy ekran ADAS jest otwarty.
+ */
 class PhoneCamera(
     private val owner: LifecycleOwner,
-    private val view: PreviewView,
+    private val ctx: Context,
     private val onFrame: (ImageProxy) -> Unit,   // odbiorca MUSI zamknąć ImageProxy
 ) {
     private var provider: ProcessCameraProvider? = null
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-cam") }
+    private var view: PreviewView? = null
+    private var onError: (String) -> Unit = {}
     var running = false
         private set
 
     fun start(onError: (String) -> Unit) {
         if (running) return
         running = true
-        val ctx = view.context
+        this.onError = onError
         val future = ProcessCameraProvider.getInstance(ctx)
         future.addListener({
             if (!running) return@addListener
             try {
-                val p = future.get()
-                provider = p
-                val ratio = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-                val preview = Preview.Builder()
-                    .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
-                    .build()
-                preview.setSurfaceProvider(view.surfaceProvider)
-                val analysis = ImageAnalysis.Builder()
-                    .setResolutionSelector(
-                        ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(ratio)
-                            .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
-                            .build()
-                    )
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
-                    .build()
-                analysis.setAnalyzer(exec) { img -> onFrame(img) }
-                p.unbindAll()
-                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                provider = future.get()
+                bind()
             } catch (e: Exception) {
                 running = false
                 onError(e.message ?: e.javaClass.simpleName)
             }
         }, ContextCompat.getMainExecutor(ctx))
+    }
+
+    /** Podgląd na ekranie (null = tylko analiza w tle). */
+    fun setPreview(v: PreviewView?) {
+        if (view === v) return
+        view = v
+        if (running && provider != null) try { bind() } catch (e: Exception) { onError(e.message ?: e.javaClass.simpleName) }
+    }
+
+    private fun bind() {
+        val p = provider ?: return
+        val ratio = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+        val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(ratio)
+                    .setResolutionStrategy(ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .build()
+            )
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+            .build()
+        analysis.setAnalyzer(exec) { img -> onFrame(img) }
+        p.unbindAll()
+        val v = view
+        if (v != null) {
+            val preview = Preview.Builder()
+                .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
+                .build()
+            preview.setSurfaceProvider(v.surfaceProvider)
+            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+        } else {
+            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+        }
     }
 
     fun stop() {

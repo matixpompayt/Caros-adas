@@ -71,6 +71,7 @@ dependencies {
     // kamera telefonu
     implementation("androidx.camera:camera-camera2:1.3.4")
     implementation("androidx.camera:camera-lifecycle:1.3.4")
+    implementation("androidx.lifecycle:lifecycle-service:2.6.2")
     implementation("androidx.camera:camera-view:1.3.4")
     // TensorFlow Lite – detekcja aut / pieszych
     implementation("org.tensorflow:tensorflow-lite:2.14.0")

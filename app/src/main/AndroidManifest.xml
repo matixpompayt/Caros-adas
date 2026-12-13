@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- praca w tle jako dodatek CAR OS -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- niepotrzebne uprawnienia z biblioteki UVC -->
@@ -42,6 +47,16 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
+        <!-- ADAS w tle: uruchamiany przez CAR OS (pl.mati.caros.adas.START / STOP) -->
+        <service
+            android:name=".AdasService"
+            android:exported="true"
+            android:foregroundServiceType="camera|location">
+            <intent-filter>
+                <action android:name="pl.mati.caros.adas.START" />
+                <action android:name="pl.mati.caros.adas.STOP" />
+            </intent-filter>
+        </service>
         <!-- pobrane aktualizacje dla instalatora -->
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,0 +1,349 @@
+package pl.mati.caros.adas
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.usb.UsbDevice
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Surface
+import androidx.camera.core.ImageProxy
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.herohan.uvcapp.CameraException
+import com.herohan.uvcapp.CameraHelper
+import com.herohan.uvcapp.ICameraHelper
+import com.serenegiant.usb.IFrameCallback
+import com.serenegiant.usb.UVCCamera
+import pl.mati.caros.adas.core.AdasConfig
+import pl.mati.caros.adas.core.AdasEngine
+import pl.mati.caros.adas.core.AdasState
+import pl.mati.caros.adas.core.Cam
+import pl.mati.caros.adas.core.LaneDetector
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Cały tor ADAS: kamera (USB albo telefon) → detekcja → pas → silnik ostrzeżeń → dźwięk + stan dla CAR OS.
+ * Działa w usłudze w tle ([AdasService]); ekran aplikacji tylko się podpina jako podgląd ([Viewer]).
+ */
+object Pipeline {
+
+    /** Podgląd (MainActivity): klatki do nakładki, status, które źródło obrazu działa. */
+    interface Viewer {
+        fun onFrame(f: OverlayView.Frame)
+        fun onStatus(s: String)
+        fun onSource(active: String)
+    }
+
+    private lateinit var app: Context
+    lateinit var prefs: Prefs
+        private set
+    private val main = Handler(Looper.getMainLooper())
+    private var inited = false
+
+    private lateinit var speed: SpeedSource
+    private lateinit var alerts: AlertPlayer
+    private var detector: Detector? = null
+    private val lanes = LaneDetector()
+    private val engine = AdasEngine()
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "adas").apply { priority = Thread.MAX_PRIORITY - 1 } }
+    private val busy = AtomicBoolean(false)
+    private var buf = ByteArray(0)
+    @Volatile private var cfgDirty = true
+    private var fpsT = 0L
+    private var fpsN = 0
+    private var fps = 0f
+
+    private var owner: LifecycleOwner? = null
+    private var camHelper: ICameraHelper? = null
+    private var phone: PhoneCamera? = null
+    /** aktywne źródło: "usb", "phone" albo "" */
+    @Volatile var active = ""
+        private set
+    private var startedSource = ""
+    @Volatile private var frameW = FRAME_W
+    @Volatile private var frameH = FRAME_H
+    @Volatile var running = false
+        private set
+
+    @Volatile var viewer: Viewer? = null
+        private set
+    private var usbSurface: Surface? = null
+    private var previewView: PreviewView? = null
+
+    @Volatile var status = "Szukam kamery…"
+        private set
+    @Volatile var lastFrame: OverlayView.Frame? = null
+        private set
+
+    fun init(ctx: Context) {
+        if (inited) return
+        inited = true
+        app = ctx.applicationContext
+        prefs = Prefs(app)
+        Ui.accent = prefs.accent
+        speed = SpeedSource(app)
+        alerts = AlertPlayer(app).apply { voice = prefs.voice }
+        worker.execute {
+            val d = Detector(app)
+            detector = d
+            d.error?.let { setStatus(it) }
+        }
+    }
+
+    private fun hasPerm(p: String) = ContextCompat.checkSelfPermission(app, p) == PackageManager.PERMISSION_GRANTED
+
+    // ------------------------------------------------------------ start / stop
+
+    /** Start kamery i analizy; [o] – właściciel cyklu życia dla kamery telefonu (usługa). */
+    fun start(o: LifecycleOwner) {
+        owner = o
+        if (running) return
+        running = true
+        if (hasPerm(Manifest.permission.ACCESS_FINE_LOCATION)) speed.start()
+        if (!hasPerm(Manifest.permission.CAMERA)) {
+            setStatus("Brak zgody na kamerę – otwórz CAR OS ADAS i zezwól")
+            running = false
+            speed.stop()
+            broadcast(null, force = true)
+            return
+        }
+        startCamera()
+        broadcast(null, force = true)
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        speed.stop()
+        stopCamera()
+        lastFrame = null
+        setStatus("Zatrzymany")
+        broadcast(null, force = true)
+    }
+
+    /** Zmiana ustawień w panelu (kalibracja, funkcje, źródło obrazu). */
+    fun settingsChanged() {
+        cfgDirty = true
+        alerts.voice = prefs.voice
+        if (running && prefs.source != startedSource && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() }
+    }
+
+    // ------------------------------------------------------------ podgląd
+
+    fun attachViewer(v: Viewer, pv: PreviewView) {
+        viewer = v
+        previewView = pv
+        v.onStatus(status)
+        v.onSource(active)
+        if (active == "phone") phone?.setPreview(pv)
+    }
+
+    fun detachViewer(v: Viewer) {
+        if (viewer !== v) return
+        viewer = null
+        phone?.setPreview(null)
+        previewView = null
+        setUsbSurface(null)
+    }
+
+    /** Powierzchnia SurfaceView z ekranu – obraz z kamery USB (null = ekran zamknięty). */
+    fun setUsbSurface(s: Surface?) {
+        val h = camHelper
+        usbSurface?.let { old -> if (old !== s) try { h?.removeSurface(old) } catch (_: Exception) {} }
+        usbSurface = s
+        if (s != null && active == "usb") try { h?.addSurface(s, false) } catch (_: Exception) {}
+    }
+
+    // ------------------------------------------------------------ kamera
+
+    private fun startCamera() {
+        if (startedSource.isNotEmpty()) return
+        val src = prefs.source
+        startedSource = src
+        if (src != "phone") {
+            camHelper = CameraHelper().apply { setStateCallback(stateCallback) }
+            val dev = camHelper?.deviceList?.firstOrNull()
+            if (dev != null) { camHelper?.selectDevice(dev); return }
+        }
+        if (src == "usb") setStatus("Podłącz kamerę USB…") else usePhone()
+    }
+
+    private fun stopCamera() {
+        phone?.stop()
+        phone = null
+        try { camHelper?.release() } catch (_: Exception) {}
+        camHelper = null
+        setActive("")
+        startedSource = ""
+    }
+
+    private fun usePhone() {
+        val o = owner ?: return
+        if (phone?.running == true) return
+        setActive("phone")
+        engine.reset(); lanes.reset()
+        setStatus(detector?.error ?: "")
+        val p = PhoneCamera(o, app) { onPhoneFrame(it) }
+        phone = p
+        p.setPreview(previewView)
+        p.start { e -> setStatus("Kamera telefonu: $e") }
+    }
+
+    private fun setActive(a: String) {
+        active = a
+        main.post { viewer?.onSource(a) }
+    }
+
+    private fun setStatus(s: String) {
+        status = s
+        main.post { viewer?.onStatus(s) }
+    }
+
+    private fun onPhoneFrame(img: ImageProxy) {
+        try {
+            if (active != "phone") return
+            if (!busy.compareAndSet(false, true)) return
+            try {
+                val w = img.width and 1.inv(); val h = img.height and 1.inv()
+                val need = w * h * 3 / 2
+                if (buf.size != need) buf = ByteArray(need)
+                PhoneCamera.toNv21(img, buf)
+                worker.execute { process(buf, w, h) }
+            } catch (e: Throwable) {
+                busy.set(false)
+            }
+        } finally {
+            img.close()
+        }
+    }
+
+    private val stateCallback = object : ICameraHelper.StateCallback {
+        override fun onAttach(device: UsbDevice) { camHelper?.selectDevice(device) }
+
+        override fun onDeviceOpen(device: UsbDevice, isFirstOpen: Boolean) { camHelper?.openCamera() }
+
+        override fun onCameraOpen(device: UsbDevice) {
+            val h = camHelper ?: return
+            phone?.stop(); phone = null
+            setActive("usb")
+            h.startPreview()
+            h.previewSize?.let { frameW = it.width; frameH = it.height }
+            usbSurface?.let { try { h.addSurface(it, false) } catch (_: Exception) {} }
+            h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
+            engine.reset(); lanes.reset()
+            setStatus(detector?.error ?: "")
+        }
+
+        override fun onCameraClose(device: UsbDevice) {
+            usbSurface?.let { try { camHelper?.removeSurface(it) } catch (_: Exception) {} }
+            if (active == "usb") { lastFrame = null; setStatus("Kamera USB odłączona") }
+        }
+
+        override fun onDeviceClose(device: UsbDevice) {}
+        override fun onDetach(device: UsbDevice) {
+            main.post {
+                if (active != "usb") return@post
+                setActive(""); lastFrame = null
+                if (prefs.source == "auto") usePhone() else setStatus("Podłącz kamerę USB…")
+                broadcast(null, force = true)
+            }
+        }
+        override fun onCancel(device: UsbDevice) {
+            main.post { if (prefs.source == "auto") usePhone() else setStatus("Brak zgody na kamerę USB") }
+        }
+        override fun onError(device: UsbDevice?, e: CameraException?) {
+            main.post {
+                lastFrame = null
+                if (prefs.source == "auto") usePhone() else setStatus("Błąd kamery USB: ${e?.message ?: "?"}")
+            }
+        }
+    }
+
+    private val frameCallback = IFrameCallback { frame ->
+        if (active != "usb") return@IFrameCallback
+        val w = frameW; val h = frameH
+        val need = w * h * 3 / 2
+        if (frame.remaining() < need) return@IFrameCallback
+        if (!busy.compareAndSet(false, true)) return@IFrameCallback    // poprzednia klatka jeszcze liczona – pomijamy
+        if (buf.size != need) buf = ByteArray(need)
+        frame.get(buf, 0, need)
+        worker.execute { process(buf, w, h) }
+    }
+
+    // ------------------------------------------------------------ analiza
+
+    private var cam: Cam? = null
+    private var cfg = AdasConfig()
+
+    private fun process(nv21: ByteArray, w: Int, h: Int) {
+        try {
+            if (!running) return
+            val t0 = SystemClock.elapsedRealtime()
+            if (cfgDirty || cam == null || cam!!.w != w || cam!!.h != h) {
+                cam = prefs.cam(w, h); cfg = prefs.config(); cfgDirty = false
+            }
+            val c = cam!!
+            val dets = detector?.detect(nv21, w, h) ?: emptyList()
+            val ln = lanes.process(nv21, w, h, c)
+            val kmh = speed.kmh
+            val st = engine.update(t0, kmh, ln, dets, c, cfg)
+            if (st.fired.isNotEmpty()) alerts.play(st.fired)
+
+            fpsN++
+            if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }
+            val f = OverlayView.Frame(c, ln, dets, st, kmh, speed.source, fps, SystemClock.elapsedRealtime() - t0)
+            lastFrame = f
+            viewer?.onFrame(f)
+            broadcast(f, force = st.fired.isNotEmpty())
+        } catch (e: Throwable) {
+            setStatus("Błąd analizy: ${e.message}")
+        } finally {
+            busy.set(false)
+        }
+    }
+
+    // ------------------------------------------------------------ stan dla CAR OS
+
+    private var lastSent = 0L
+    private var lastActiveKey = ""
+
+    /**
+     * Stan do CAR OS (broadcast [STATE_ACTION] do pakietu CAR OS), ok. 5 razy na sekundę
+     * i od razu, gdy zmieni się zestaw ostrzeżeń.
+     */
+    private fun broadcast(f: OverlayView.Frame?, force: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        val st: AdasState? = f?.state
+        val key = st?.active?.joinToString(",") { it.name } ?: ""
+        if (!force && key == lastActiveKey && now - lastSent < 200) return
+        lastSent = now
+        lastActiveKey = key
+        val i = Intent(STATE_ACTION).setPackage(CAROS_PACKAGE)
+            .putExtra("running", running)
+            .putExtra("source", active)
+            .putExtra("status", status)
+            .putExtra("active", key)
+            .putExtra("fired", st?.fired?.joinToString(",") { it.name } ?: "")
+            .putExtra("leadM", st?.lead?.distM ?: -1f)
+            .putExtra("ttc", st?.lead?.ttcS ?: -1f)
+            .putExtra("headway", st?.lead?.headwayS ?: -1f)
+            .putExtra("laneL", f?.lanes?.left != null)
+            .putExtra("laneR", f?.lanes?.right != null)
+            .putExtra("gapL", st?.leftGapM ?: -99f)
+            .putExtra("gapR", st?.rightGapM ?: -99f)
+            .putExtra("fps", f?.fps ?: 0f)
+            .putExtra("speedSrc", f?.speedSrc ?: "")
+            .putExtra("version", BuildConfig.VERSION_NAME)
+        try { app.sendBroadcast(i) } catch (_: Exception) {}
+    }
+
+    const val FRAME_W = 640
+    const val FRAME_H = 480
+    const val STATE_ACTION = "pl.mati.caros.adas.STATE"
+    const val CAROS_PACKAGE = "pl.mati.carlauncher"
+}
