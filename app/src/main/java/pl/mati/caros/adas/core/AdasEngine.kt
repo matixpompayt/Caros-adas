@@ -4,6 +4,7 @@ import kotlin.math.ln
 
 enum class Alert(val text: String, val priority: Int) {
     FCW("HAMUJ!", 100),
+    CUT_IN("Ktoś wjeżdża przed ciebie", 95),
     PEDESTRIAN("PIESZY / ROWER", 90),
     LDW_LEFT("Zjeżdżasz z pasa ←", 60),
     LDW_RIGHT("Zjeżdżasz z pasa →", 60),
@@ -23,6 +24,13 @@ data class AdasConfig(
     val greenLight: Boolean = true,
     /** nie ostrzegaj przy celowej (szybkiej, płynnej) zmianie pasa */
     val smartLaneChange: Boolean = true,
+    val cutIn: Boolean = true,
+    /** noc: wyższe progi pewności, dłuższe potwierdzanie */
+    val night: Boolean = false,
+    /** przypomnienie „Ruszaj”, gdy dalej stoisz, a przed tobą pusto */
+    val goReminder: Boolean = true,
+    /** jak długo trzymać na ekranie / w CAR OS zdarzenia jednorazowe (ruszył, zielone) */
+    val holdMs: Long = 6000L,
     val carHalfWidth: Float = 0.9f, // Touran ~1.79 m
 )
 
@@ -61,6 +69,13 @@ class AdasEngine {
     private var leadLostSince = -1L
     private var stopGoArmed = true
 
+    private var movedAt = -1L
+    private var reminded = false
+
+    // auta z sąsiednich pasów (wjeżdżanie)
+    private class VTrack(var det: Det, val hist: ArrayDeque<Triple<Long, Float, Float>>, var miss: Int)
+    private val vtracks = ArrayList<VTrack>()
+
     // światła
     private var redMs = 0L
     private var greenFrames = 0
@@ -71,6 +86,7 @@ class AdasEngine {
         widthHist.clear(); prevLead = null; streak.clear(); headwaySince = -1L; vuln.reset()
         gapHist.clear(); lcLeftUntil = 0L; lcRightUntil = 0L; laneChange = false
         stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true
+        movedAt = -1L; reminded = false; vtracks.clear()
         redMs = 0L; greenFrames = 0; lastT = -1L; lightArmed = false
     }
 
@@ -89,15 +105,19 @@ class AdasEngine {
         var best: Det? = null
         var bestZ = Float.MAX_VALUE
         var bestX = 0f
+        val minScore = if (cfg.night) MIN_SCORE_NIGHT else MIN_SCORE
         for (d in dets) {
-            if (!d.isVehicle || d.score < MIN_SCORE) continue
+            if (!d.isVehicle || d.score < minScore) continue
             val g = groundOf(d, cam) ?: continue
             if (!inCorridor(g, lanes, 0.15f)) continue
             if (g.y < bestZ && g.y < 90f) { best = d; bestZ = g.y; bestX = g.x }
         }
 
         // ---------- piesi i rowerzyści (po odsianiu fałszywych) ----------
-        val people = vuln.update(dets, cam)
+        val people = vuln.update(dets, cam, cfg.night)
+
+        // ---------- ktoś wjeżdża przed ciebie ----------
+        if (cfg.cutIn && cutIn(tMs, dets, cam, lanes, v, minScore)) wanted += Alert.CUT_IN
         if (cfg.pedestrians && (v == null || v > 1.5f)) {
             val reach = 6f + (v ?: 8f) * 1.6f
             for (d in people) {
@@ -125,6 +145,7 @@ class AdasEngine {
             widthHist.clear(); headwaySince = -1L
         }
         prevLead = best
+        if (Alert.FCW in wanted) wanted -= Alert.CUT_IN   // jedno, najważniejsze
 
         // ---------- pas ruchu ----------
         val zRef = 3f
@@ -143,7 +164,7 @@ class AdasEngine {
         if (cfg.greenLight && speedKmh != null) greenLight(dt, speedKmh, light)?.let { wanted += it }
 
         // ---------- stop & go ----------
-        if (cfg.stopGo && speedKmh != null) stopAndGo(tMs, speedKmh, lead)?.let { wanted += it }
+        if (cfg.stopGo && speedKmh != null) stopAndGo(tMs, speedKmh, lead, cfg)?.let { wanted += it }
 
         // ---------- potwierdzanie + cooldown ----------
         val active = HashSet<Alert>()
@@ -151,15 +172,61 @@ class AdasEngine {
         for (a in Alert.values()) {
             val s = if (a in wanted) (streak[a] ?: 0) + 1 else 0
             streak[a] = s
-            if (s >= confirmFrames(a)) {
+            if (s >= confirmFrames(a) + (if (cfg.night && a == Alert.FCW) 1 else 0)) {
                 active += a
                 val last = lastFired[a] ?: Long.MIN_VALUE / 2
                 if (tMs - last > cooldownMs(a)) { fired += a; lastFired[a] = tMs }
             }
         }
         // zdarzenia jednorazowe (ruszył, zielone) – na ekranie jeszcze przez chwilę
-        for (a in HOLD) lastFired[a]?.let { if (tMs - it < 3000) active += a }
+        for (a in HOLD) lastFired[a]?.let { if (tMs - it < cfg.holdMs) active += a }
         return AdasState(lead, people, light, active, fired, lGap, rGap)
+    }
+
+    /**
+     * Auto z sąsiedniego pasa wjeżdża przed nas: bliski bok jest już przy naszej linii
+     * i przesuwa się do środka szybciej niż 0,35 m/s, a samo auto jest blisko.
+     */
+    private fun cutIn(tMs: Long, dets: List<Det>, cam: Cam, lanes: LaneDetector.Result, v: Float?, minScore: Float): Boolean {
+        val cands = dets.filter { it.isVehicle && it.score >= minScore }
+        val used = BooleanArray(cands.size)
+        for (t in vtracks) {
+            var bi = -1; var bv = 0.3f
+            for (i in cands.indices) { if (used[i]) continue; val x = t.det.iou(cands[i]); if (x > bv) { bv = x; bi = i } }
+            if (bi >= 0) {
+                used[bi] = true; t.det = cands[bi]; t.miss = 0
+                groundOf(cands[bi], cam)?.let { g -> t.hist.addLast(Triple(tMs, g.x, g.y)) }
+            } else t.miss++
+            while (t.hist.isNotEmpty() && tMs - t.hist.first().first > 800) t.hist.removeFirst()
+        }
+        vtracks.removeAll { it.miss > 3 }
+        for (i in cands.indices) if (!used[i]) {
+            val g = groundOf(cands[i], cam) ?: continue
+            vtracks += VTrack(cands[i], ArrayDeque<Triple<Long, Float, Float>>().apply { addLast(Triple(tMs, g.x, g.y)) }, 0)
+        }
+        if (v != null && v < 2.8f) return false
+        val reach = maxOf(8f, (v ?: 14f) * 1.5f).coerceAtMost(30f)
+        for (t in vtracks) {
+            if (t.miss > 0 || t.hist.size < 4) continue
+            val (t1, x, z) = t.hist.last()
+            if (t1 - t.hist.first().first < 300 || z > reach) continue
+            val side = if (x < 0) -1f else 1f
+            if (kotlin.math.abs(x) < 1.3f) continue                     // już w naszym pasie – to robota FCW
+            val inward = -side * slope(t.hist)                          // m/s do środka
+            val ourLine = (if (side < 0) lanes.left?.xAt(z) else lanes.right?.xAt(z)) ?: (side * 1.75f)
+            val gap = side * (x - ourLine) - 0.9f                       // bliski bok auta -> nasza linia
+            if (inward > 0.35f && gap < 0.3f) return true
+        }
+        return false
+    }
+
+    private fun slope(h: ArrayDeque<Triple<Long, Float, Float>>): Float {
+        val t0 = h.first().first
+        var st = 0.0; var sx = 0.0; var stt = 0.0; var stx = 0.0
+        for ((t, x, _) in h) { val a = (t - t0) / 1000.0; st += a; sx += x; stt += a * a; stx += a * x }
+        val n = h.size
+        val den = n * stt - st * st
+        return if (den <= 1e-9) 0f else ((n * stx - st * sx) / den).toFloat()
     }
 
     /**
@@ -227,18 +294,24 @@ class AdasEngine {
         return null
     }
 
-    private fun stopAndGo(tMs: Long, kmh: Float, lead: Lead?): Alert? {
-        if (kmh > 8f) { stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true; return null }
+    private fun stopAndGo(tMs: Long, kmh: Float, lead: Lead?, cfg: AdasConfig): Alert? {
+        if (kmh > 8f) { stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true; movedAt = -1L; reminded = false; return null }
         if (kmh > 2f) return null
         if (stoppedSince < 0) stoppedSince = tMs
+        // przypomnienie: auto przed tobą odjechało, a ty dalej stoisz
+        if (!stopGoArmed && cfg.goReminder && !reminded && movedAt > 0 && tMs - movedAt > REMIND_MS) {
+            val gone = lead == null || lead.distM > baselineZ + 6f
+            reminded = true
+            if (gone) return Alert.LEAD_MOVED
+        }
         if (tMs - stoppedSince < 2000 || !stopGoArmed) return null
         if (lead != null && lead.distM < 15f) {
             leadLostSince = -1L
             if (baselineZ.isNaN() || lead.distM < baselineZ) baselineZ = lead.distM
-            if (lead.distM > baselineZ + 2.5f) { stopGoArmed = false; return Alert.LEAD_MOVED }
+            if (lead.distM > baselineZ + 2.5f) { stopGoArmed = false; movedAt = tMs; return Alert.LEAD_MOVED }
         } else if (!baselineZ.isNaN()) {
             if (leadLostSince < 0) leadLostSince = tMs
-            if (tMs - leadLostSince > 1500) { stopGoArmed = false; return Alert.LEAD_MOVED }
+            if (tMs - leadLostSince > 1500) { stopGoArmed = false; movedAt = tMs; return Alert.LEAD_MOVED }
         }
         return null
     }
@@ -283,13 +356,14 @@ class AdasEngine {
 
     private fun confirmFrames(a: Alert) = when (a) {
         Alert.FCW -> 3
+        Alert.CUT_IN -> 2
         Alert.PEDESTRIAN -> 1     // potwierdzenie robi już VulnerableFilter (3 klatki)
         Alert.LDW_LEFT, Alert.LDW_RIGHT -> 2
         else -> 1
     }
 
     private fun cooldownMs(a: Alert) = when (a) {
-        Alert.FCW, Alert.PEDESTRIAN -> 4000L
+        Alert.FCW, Alert.PEDESTRIAN, Alert.CUT_IN -> 4000L
         Alert.LDW_LEFT, Alert.LDW_RIGHT -> 3000L
         Alert.HEADWAY -> 15000L
         Alert.LEAD_MOVED -> 5000L
@@ -298,6 +372,8 @@ class AdasEngine {
 
     companion object {
         const val MIN_SCORE = 0.42f
+        const val MIN_SCORE_NIGHT = 0.5f
+        const val REMIND_MS = 6000L
         const val HIST_MS = 700L
         const val LDW_MARGIN = 0.12f
         const val LC_RATE = 0.45f

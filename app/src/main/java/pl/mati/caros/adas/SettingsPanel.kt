@@ -92,8 +92,13 @@ class SettingsPanel(
             slider(it, "Pilnowanie pasa od", p::ldwMinKmh, 30f, 100f, 5f) { v -> "${v.roundToInt()} km/h" }
             toggle(it, "Ostrzeżenie o odstępie", p::headway)
             toggle(it, "Piesi i rowerzyści", p::pedestrians)
+            toggle(it, "Ktoś wjeżdża przed ciebie", p::cutIn)
             toggle(it, "Auto przed tobą ruszyło", p::stopGo)
+            toggle(it, "Przypomnij „Ruszaj”, gdy dalej stoisz", p::goReminder)
             toggle(it, "Zielone światło – ruszaj", p::greenLight)
+        }
+        section("Tryb nocny", "Po zmroku wyższe progi pewności, a słabo wykryte auto liczy się tylko, gdy widać jego czerwone światła.") {
+            choice(it, listOf("auto" to "Auto", "on" to "Zawsze", "off" to "Wyłączony"), { p.nightMode }, { v -> p.nightMode = v })
         }
         section("Wykrywanie", "Dokładny (EfficientDet) lepiej widzi daleko i światła, ale potrzebuje GPU. Auto wybiera sam.") {
             choice(it, listOf("auto" to "Auto", "fast" to "Szybki", "accurate" to "Dokładny"), { p.model }, { v -> p.model = v; onModelChange() })

@@ -201,11 +201,14 @@ class MainActivity : AppCompatActivity() {
         overlay.calibCam = prefs.cam(Pipeline.FRAME_W, Pipeline.FRAME_H)
         updateFeatures()
         Pipeline.settingsChanged()
+        notifyCarOs()
         overlay.invalidate()
     }
 
+    private fun notifyCarOs() = SettingsReceiver.send(this, prefs)
+
     private fun updateFeatures() {
-        overlay.features = listOf("Kolizja" to prefs.fcw, "Pas" to prefs.ldw, "Odstęp" to prefs.headway, "Piesi" to prefs.pedestrians, "Światła" to prefs.greenLight)
+        overlay.features = listOf("Kolizja" to prefs.fcw, "Pas" to prefs.ldw, "Odstęp" to prefs.headway, "Piesi" to prefs.pedestrians, "Wjazd" to prefs.cutIn, "Światła" to prefs.greenLight)
     }
 
     /** akcent z CAR OS: sendBroadcast(Intent("pl.mati.caros.THEME").putExtra("accent", argb)) */

@@ -30,7 +30,7 @@ class AlertPlayer(ctx: Context) {
         val a = fired.maxByOrNull { it.priority } ?: return
         main.post {
             when (a) {
-                Alert.FCW, Alert.PEDESTRIAN -> {
+                Alert.FCW, Alert.PEDESTRIAN, Alert.CUT_IN -> {
                     // 3 szybkie, głośne piknięcia
                     for (k in 0 until 3) main.postDelayed({ tone?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 180) }, k * 220L)
                 }
@@ -44,6 +44,7 @@ class AlertPlayer(ctx: Context) {
                 val text = when (a) {
                     Alert.FCW -> "Uwaga, hamuj"
                     Alert.PEDESTRIAN -> "Uwaga, pieszy"
+                    Alert.CUT_IN -> "Uwaga, wjeżdża"
                     Alert.LDW_LEFT, Alert.LDW_RIGHT -> null   // przy pasie sam dźwięk, mowa by męczyła
                     Alert.HEADWAY -> "Zachowaj odstęp"
                     Alert.LEAD_MOVED -> "Ruszaj"

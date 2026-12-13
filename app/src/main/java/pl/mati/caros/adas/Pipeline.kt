@@ -179,6 +179,35 @@ object Pipeline {
     }
 
     /** Zmiana ustawień w panelu (kalibracja, funkcje, źródło obrazu). */
+    // ------------------------------------------------------------ noc
+
+    /** jest noc (do nakładki i CAR OS) */
+    @Volatile var night = false
+        private set
+    private var lumaAvg = -1f
+    private var nightCandidateSince = -1L
+
+    /** średnia jasność (górne 2/3 kadru, co 8. piksel) z histerezą i opóźnieniem ~3 s */
+    private fun nightFrom(nv21: ByteArray, w: Int, h: Int): Boolean {
+        when (prefs.nightMode) {
+            "on" -> return true
+            "off" -> return false
+        }
+        var sum = 0L; var n = 0
+        val yEnd = h * 2 / 3
+        var y = 0
+        while (y < yEnd) { var x = 0; val row = y * w; while (x < w) { sum += nv21[row + x].toInt() and 0xFF; n++; x += 8 }; y += 8 }
+        val m = if (n > 0) sum.toFloat() / n else 128f
+        lumaAvg = if (lumaAvg < 0) m else lumaAvg * 0.95f + m * 0.05f
+        val want = if (night) lumaAvg < 62f else lumaAvg < 45f
+        val now = SystemClock.elapsedRealtime()
+        if (want == night) { nightCandidateSince = -1L; return night }
+        if (nightCandidateSince < 0) nightCandidateSince = now
+        return if (now - nightCandidateSince > 3000) { nightCandidateSince = -1L; want } else night
+    }
+
+    val isInit get() = ::prefs.isInitialized
+
     fun settingsChanged() {
         cfgDirty = true
         alerts.voice = prefs.voice
@@ -434,7 +463,11 @@ object Pipeline {
                 cam = prefs.cam(w, h, calibHorizon.takeIf { it > 0f }); cfg = prefs.config(); cfgDirty = false
             }
             val c = cam!!
-            val raw = detector?.detect(nv21, w, h) ?: emptyList()
+            night = nightFrom(nv21, w, h)
+            if (cfg.night != night) cfg = cfg.copy(night = night)
+            var raw = detector?.detect(nv21, w, h) ?: emptyList()
+            // noc: słabe wykrycie auta przyjmujemy tylko, gdy widać jego czerwone tylne światła
+            if (night) raw = raw.filter { d -> !d.isVehicle || d.score >= 0.6f || pl.mati.caros.adas.core.TailLights.hasRed(nv21, w, h, d) }
             // kolor sygnalizatorów
             val dets = if (cfg.greenLight) raw.map { d -> if (d.isTrafficLight) d.copy(color = pl.mati.caros.adas.core.TrafficLight.classify(nv21, w, h, d)) else d } else raw
             val ln = lanes.process(nv21, w, h, c)
@@ -507,6 +540,7 @@ object Pipeline {
             .putExtra("version", BuildConfig.VERSION_NAME)
             .putExtra("light", st?.light?.color ?: 0)
             .putExtra("test", active == "video")
+            .putExtra("night", night)
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }
 

@@ -58,3 +58,36 @@ object TrafficLight {
         }
     }
 }
+
+/** Noc: czy w dolnej części ramki auta świecą czerwone tylne światła (auto przed nami, nie odblask). */
+object TailLights {
+    fun hasRed(nv21: ByteArray, w: Int, h: Int, d: Det): Boolean {
+        val l = d.left.toInt().coerceIn(0, w - 1)
+        val r = d.right.toInt().coerceIn(l + 1, w)
+        val t = (d.top + (d.bottom - d.top) * 0.25f).toInt().coerceIn(0, h - 1)
+        val b = d.bottom.toInt().coerceIn(t + 1, h)
+        val step = maxOf(1, (r - l) / 40)
+        var red = 0; var total = 0
+        val frame = w * h
+        var y = t
+        while (y < b) {
+            val uvRow = frame + (y shr 1) * w
+            var x = l
+            while (x < r) {
+                total++
+                val yy = (nv21[y * w + x].toInt() and 0xFF) - 16
+                val uvi = uvRow + (x and 1.inv())
+                val v = (nv21[uvi].toInt() and 0xFF) - 128
+                val u = (nv21[uvi + 1].toInt() and 0xFF) - 128
+                val y1 = 1192 * yy.coerceAtLeast(0)
+                val rr = ((y1 + 1634 * v) shr 10).coerceIn(0, 255)
+                val gg = ((y1 - 833 * v - 400 * u) shr 10).coerceIn(0, 255)
+                val bb = ((y1 + 2066 * u) shr 10).coerceIn(0, 255)
+                if (rr > 140 && rr > gg + 50 && rr > bb + 40) red++
+                x += step
+            }
+            y += step
+        }
+        return red >= maxOf(3, total / 300)
+    }
+}

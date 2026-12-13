@@ -48,6 +48,16 @@
                 android:resource="@xml/device_filter" />
         </activity>
         <!-- ADAS w tle: uruchamiany przez CAR OS (pl.mati.caros.adas.START / STOP) -->
+        <!-- ustawienia ADAS z CAR OS -->
+        <receiver
+            android:name=".SettingsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="pl.mati.caros.adas.GET_SETTINGS" />
+                <action android:name="pl.mati.caros.adas.SET_SETTINGS" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".AdasService"
             android:exported="true"

@@ -13,11 +13,13 @@ class VulnerableFilter {
     private class Track(var det: Det, var hits: Int, var miss: Int)
 
     private val tracks = ArrayList<Track>()
+    private var night = false
 
     fun reset() = tracks.clear()
 
     /** Zwraca tylko potwierdzonych pieszych / rowerzystów z tej klatki. */
-    fun update(dets: List<Det>, cam: Cam): List<Det> {
+    fun update(dets: List<Det>, cam: Cam, night: Boolean = false): List<Det> {
+        this.night = night
         val vehicles = dets.filter { it.isVehicle && it.score >= 0.35f }
         val cand = dets.filter { it.isVulnerable && plausible(it, vehicles, cam) }
 
@@ -44,7 +46,7 @@ class VulnerableFilter {
             cut -> 0.65f
             person -> 0.5f
             else -> 0.45f
-        }
+        } + if (night) 0.1f else 0f
         if (d.score < minScore) return false
         val dy = d.bottom - cam.yh
         if (dy < 2f) return false                       // „stoi” nad horyzontem – to nie jest ktoś na drodze

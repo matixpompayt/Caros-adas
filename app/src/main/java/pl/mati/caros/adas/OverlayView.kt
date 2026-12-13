@@ -210,7 +210,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         tx.typeface = Ui.NUM; tx.textSize = 64 * sp
         val numW = tx.measureText(num)
         tx.typeface = Ui.MEDIUM; tx.textSize = 14 * sp
-        val chipsW = features.sumOf { (tx.measureText(it.first) + 22 * dp + 8 * dp).toDouble() }.toFloat()
+        val chips = if (Pipeline.night) features + ("Noc" to true) else features
+        val chipsW = chips.sumOf { (tx.measureText(it.first) + 22 * dp + 8 * dp).toDouble() }.toFloat()
         val w = maxOf(numW + 90 * dp, chipsW) + pad * 2
         val h = 136 * dp + (if (showDebug && f != null) 20 * dp else 0f)
         val left = 24 * dp
@@ -232,7 +233,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         var x = rect.left + pad
         val cy = rect.bottom - pad - 14 * dp
         tx.typeface = Ui.MEDIUM; tx.textSize = 14 * sp
-        for ((name, on) in features) {
+        for ((name, on) in chips) {
             val cw = tx.measureText(name) + 22 * dp
             rect.set(x, cy - 14 * dp, x + cw, cy + 14 * dp)
             fill.color = if (on) Ui.alpha(Ui.accent, 0.16f) else Ui.TRACK
@@ -253,12 +254,12 @@ class OverlayView(ctx: Context) : View(ctx) {
 
     private fun drawAlert(c: Canvas, st: AdasState) {
         val a = st.active.maxByOrNull { it.priority } ?: return
-        val danger = a == Alert.FCW || a == Alert.PEDESTRIAN
+        val danger = a == Alert.FCW || a == Alert.PEDESTRIAN || a == Alert.CUT_IN
         val amber = a == Alert.LDW_LEFT || a == Alert.LDW_RIGHT || a == Alert.HEADWAY
         val pulse = if (danger) (0.5f + 0.5f * sin(SystemClock.uptimeMillis() * PI / 420.0).toFloat()) else 1f
         val fg = when { danger -> android.graphics.Color.WHITE; amber -> Ui.AMBER_FG; else -> Ui.TEXT }
         val kind = when (a) {
-            Alert.FCW -> Icons.Kind.WARN
+            Alert.FCW, Alert.CUT_IN -> Icons.Kind.WARN
             Alert.PEDESTRIAN -> Icons.Kind.PERSON
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> Icons.Kind.LANE
             Alert.HEADWAY -> Icons.Kind.GAP
@@ -267,6 +268,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         }
         val title = when (a) {
             Alert.FCW -> "Uwaga – kolizja!"
+            Alert.CUT_IN -> "Ktoś wjeżdża przed ciebie"
             Alert.PEDESTRIAN -> "Pieszy na drodze"
             Alert.LDW_LEFT, Alert.LDW_RIGHT -> "Zjeżdżasz z pasa"
             Alert.HEADWAY -> "Za blisko"
@@ -275,7 +277,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         }
         val value = when (a) {
             Alert.FCW -> "Hamuj" + (st.lead?.let { " · ${it.distM.roundToInt()} m" } ?: "")
-            Alert.PEDESTRIAN -> "Zwolnij"
+            Alert.PEDESTRIAN, Alert.CUT_IN -> "Zwolnij"
             Alert.LDW_LEFT -> "← lewa linia"
             Alert.LDW_RIGHT -> "prawa linia →"
             Alert.HEADWAY -> st.lead?.headwayS?.let { String.format(pl, "%.1f s odstępu", it) } ?: "Zachowaj odstęp"

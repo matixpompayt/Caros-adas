@@ -39,6 +39,13 @@ class Prefs(ctx: Context) {
     var autoUpdate by b("autoUpdate", true)
     var greenLight by b("greenLight", true)
     var smartLaneChange by b("smartLaneChange", true)
+    var cutIn by b("cutIn", true)
+    var goReminder by b("goReminder", true)
+
+    /** tryb nocny: "auto" (z jasności obrazu), "on", "off" */
+    var nightMode: String
+        get() = sp.getString("nightMode", "auto") ?: "auto"
+        set(v) { sp.edit().putString("nightMode", v).apply() }
     var gpu by b("gpu", true)
     /** prędkość w teście z filmu [km/h] */
     var testSpeed by f("testSpeed", 80f)
@@ -62,5 +69,6 @@ class Prefs(ctx: Context) {
     fun config() = AdasConfig(
         fcw = fcw, fcwTtc = fcwTtc, ldw = ldw, ldwMinKmh = ldwMinKmh,
         headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight, smartLaneChange = smartLaneChange,
+        cutIn = cutIn, goReminder = goReminder,
     )
 }
