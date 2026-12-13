@@ -116,11 +116,17 @@ class OverlayView(ctx: Context) : View(ctx) {
         val lead = st.lead
         for (d in f.dets) {
             val isLead = lead != null && d === lead.det
+            // niepotwierdzeni piesi (pewnie fałszywi) – tylko w trybie diagnostycznym
+            if (d.isVulnerable && st.vulnerable.none { it === d } && !showDebug) continue
             val col = when {
                 isLead && Alert.FCW in st.active -> Ui.DANGER
                 isLead && Alert.HEADWAY in st.active -> Ui.AMBER
                 isLead -> Ui.accent
-                d.isVulnerable -> if (Alert.PEDESTRIAN in st.active) Ui.DANGER else Ui.TEXT2
+                d.isVulnerable -> when {
+                    st.vulnerable.none { it === d } -> Ui.alpha(Ui.TEXT2, 0.35f)
+                    Alert.PEDESTRIAN in st.active -> Ui.DANGER
+                    else -> Ui.TEXT2
+                }
                 d.isTrafficLight -> when (d.color) {
                     TrafficLight.RED -> Ui.DANGER
                     TrafficLight.YELLOW -> Ui.AMBER

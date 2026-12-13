@@ -28,6 +28,7 @@ data class Lead(val det: Det, val distM: Float, val lateralM: Float, val ttcS: F
 
 class AdasState(
     val lead: Lead?,
+    val vulnerable: List<Det>,  // potwierdzeni piesi / rowerzyści
     val light: Det?,            // sygnalizator przed nami (z kolorem)
     val active: Set<Alert>,     // co pokazać na ekranie teraz
     val fired: Set<Alert>,      // co ma zabrzmieć w tej klatce (z uwzględnieniem cooldownu)
@@ -38,6 +39,7 @@ class AdasState(
 class AdasEngine {
 
     private val widthHist = ArrayDeque<Pair<Long, Float>>()
+    private val vuln = VulnerableFilter()
     private var prevLead: Det? = null
     private val lastFired = HashMap<Alert, Long>()
     private val streak = HashMap<Alert, Int>()
@@ -56,7 +58,7 @@ class AdasEngine {
     private var lightArmed = false
 
     fun reset() {
-        widthHist.clear(); prevLead = null; streak.clear(); headwaySince = -1L
+        widthHist.clear(); prevLead = null; streak.clear(); headwaySince = -1L; vuln.reset()
         stoppedSince = -1L; baselineZ = Float.NaN; leadLostSince = -1L; stopGoArmed = true
         redMs = 0L; greenFrames = 0; lastT = -1L; lightArmed = false
     }
@@ -76,18 +78,22 @@ class AdasEngine {
         var best: Det? = null
         var bestZ = Float.MAX_VALUE
         var bestX = 0f
-        var vulnerable = false
         for (d in dets) {
-            if (d.score < MIN_SCORE) continue
+            if (!d.isVehicle || d.score < MIN_SCORE) continue
             val g = groundOf(d, cam) ?: continue
-            if (!inCorridor(g, lanes, if (d.isVulnerable) 0.6f else 0.15f)) continue
-            if (d.isVehicle && g.y < bestZ && g.y < 90f) { best = d; bestZ = g.y; bestX = g.x }
-            if (cfg.pedestrians && d.isVulnerable && (v == null || v > 1.5f)) {
-                val reach = 6f + (v ?: 8f) * 1.6f
-                if (g.y < reach) vulnerable = true
+            if (!inCorridor(g, lanes, 0.15f)) continue
+            if (g.y < bestZ && g.y < 90f) { best = d; bestZ = g.y; bestX = g.x }
+        }
+
+        // ---------- piesi i rowerzyści (po odsianiu fałszywych) ----------
+        val people = vuln.update(dets, cam)
+        if (cfg.pedestrians && (v == null || v > 1.5f)) {
+            val reach = 6f + (v ?: 8f) * 1.6f
+            for (d in people) {
+                val g = cam.toGround(d.cxPx, d.bottom.coerceAtMost(cam.yb - 1f)) ?: continue
+                if (g.y < reach && inCorridor(g, lanes, 0.6f)) { wanted += Alert.PEDESTRIAN; break }
             }
         }
-        if (vulnerable) wanted += Alert.PEDESTRIAN
 
         var lead: Lead? = null
         if (best != null) {
@@ -141,7 +147,7 @@ class AdasEngine {
         }
         // zdarzenia jednorazowe (ruszył, zielone) – na ekranie jeszcze przez chwilę
         for (a in HOLD) lastFired[a]?.let { if (tMs - it < 3000) active += a }
-        return AdasState(lead, light, active, fired, lGap, rGap)
+        return AdasState(lead, people, light, active, fired, lGap, rGap)
     }
 
     /** największy sygnalizator w środkowej części kadru, nad horyzontem / blisko niego */
@@ -231,7 +237,7 @@ class AdasEngine {
 
     private fun confirmFrames(a: Alert) = when (a) {
         Alert.FCW -> 3
-        Alert.PEDESTRIAN -> 2
+        Alert.PEDESTRIAN -> 1     // potwierdzenie robi już VulnerableFilter (3 klatki)
         Alert.LDW_LEFT, Alert.LDW_RIGHT -> 2
         else -> 1
     }
