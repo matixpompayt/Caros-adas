@@ -31,6 +31,11 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Działa w usłudze w tle ([AdasService]); ekran aplikacji tylko się podpina jako podgląd ([Viewer]).
  */
 object Pipeline {
+    const val FRAME_W = 640
+    const val FRAME_H = 480
+    const val STATE_ACTION = "pl.mati.caros.adas.STATE"
+    const val CAROS_PACKAGE = "pl.mati.carlauncher"
+
 
     /** Podgląd (MainActivity): klatki do nakładki, status, które źródło obrazu działa. */
     interface Viewer {
@@ -342,8 +347,4 @@ object Pipeline {
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }
 
-    const val FRAME_W = 640
-    const val FRAME_H = 480
-    const val STATE_ACTION = "pl.mati.caros.adas.STATE"
-    const val CAROS_PACKAGE = "pl.mati.carlauncher"
 }
