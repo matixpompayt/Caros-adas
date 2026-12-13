@@ -1,0 +1,50 @@
+package pl.mati.caros.adas
+
+import android.content.Context
+import pl.mati.caros.adas.core.AdasConfig
+import pl.mati.caros.adas.core.Cam
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
+
+class Prefs(ctx: Context) {
+    private val sp = ctx.getSharedPreferences("adas", Context.MODE_PRIVATE)
+
+    private fun f(key: String, def: Float) = object : ReadWriteProperty<Any, Float> {
+        override fun getValue(thisRef: Any, property: KProperty<*>) = sp.getFloat(key, def)
+        override fun setValue(thisRef: Any, property: KProperty<*>, value: Float) { sp.edit().putFloat(key, value).apply() }
+    }
+
+    private fun b(key: String, def: Boolean) = object : ReadWriteProperty<Any, Boolean> {
+        override fun getValue(thisRef: Any, property: KProperty<*>) = sp.getBoolean(key, def)
+        override fun setValue(thisRef: Any, property: KProperty<*>, value: Boolean) { sp.edit().putBoolean(key, value).apply() }
+    }
+
+    // kalibracja
+    var horizon by f("horizon", 0.48f)      // linia horyzontu (ułamek wysokości obrazu)
+    var bonnet by f("bonnet", 0.92f)        // gdzie zaczyna się maska
+    var hfov by f("hfov", 100f)             // poziomy kąt widzenia kamery [°]
+    var camHeight by f("camHeight", 1.35f)  // wysokość kamery nad drogą [m]
+    var camOffset by f("camOffset", 0f)     // przesunięcie kamery w prawo od środka auta [m]
+
+    // funkcje
+    var fcw by b("fcw", true)
+    var fcwTtc by f("fcwTtc", 2.2f)
+    var ldw by b("ldw", true)
+    var ldwMinKmh by f("ldwMinKmh", 60f)
+    var headway by b("headway", true)
+    var pedestrians by b("ped", true)
+    var stopGo by b("stopGo", true)
+    var voice by b("voice", true)
+    var showDebug by b("debug", false)
+
+    var accent: Int
+        get() = sp.getInt("accent", Ui.DEFAULT_ACCENT)
+        set(v) { sp.edit().putInt("accent", v).apply() }
+
+    fun cam(w: Int, h: Int) = Cam(w, h, hfov, horizon, bonnet, camHeight, camOffset)
+
+    fun config() = AdasConfig(
+        fcw = fcw, fcwTtc = fcwTtc, ldw = ldw, ldwMinKmh = ldwMinKmh,
+        headway = headway, pedestrians = pedestrians, stopGo = stopGo,
+    )
+}

@@ -1,0 +1,67 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val buildNumber = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+val adasVersion = (project.findProperty("adasVersion") as String?) ?: "1"
+
+android {
+    namespace = "pl.mati.caros.adas"
+    compileSdk = 34
+
+    defaultConfig {
+        applicationId = "pl.mati.caros.adas"
+        minSdk = 24
+        targetSdk = 34
+        versionCode = buildNumber
+        versionName = "$adasVersion.$buildNumber"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+    }
+
+    signingConfigs {
+        create("adas") {
+            // stały klucz – aktualizacje instalują się na starą wersję
+            storeFile = rootProject.file("keystore/adas.jks")
+            storePassword = "caros-2026"
+            keyAlias = "adas"
+            keyPassword = "caros-2026"
+        }
+    }
+
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("adas") }
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("adas")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+
+    // model musi być nieskompresowany, żeby dało się go zmapować w pamięci
+    androidResources { noCompress += "tflite" }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            pickFirsts += listOf("lib/*/libc++_shared.so", "lib/*/libjpeg-turbo1500.so", "lib/*/libusb100.so", "lib/*/libuvc.so")
+        }
+        resources { excludes += listOf("/META-INF/{AL2.0,LGPL2.1}", "META-INF/*.kotlin_module") }
+    }
+
+    lint { abortOnError = false; checkReleaseBuilds = false }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.12.0")
+    implementation("androidx.appcompat:appcompat:1.6.1")
+    // kamera USB (UVC)
+    implementation("com.github.jiangdongguo.AndroidUSBCamera:libausbc:3.3.3")
+    // TensorFlow Lite – detekcja aut / pieszych
+    implementation("org.tensorflow:tensorflow-lite:2.14.0")
+}

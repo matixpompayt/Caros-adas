@@ -1,0 +1,60 @@
+package pl.mati.caros.adas
+
+import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import pl.mati.caros.adas.core.Alert
+import java.util.Locale
+
+class AlertPlayer(ctx: Context) {
+
+    private val tone: ToneGenerator? = try { ToneGenerator(AudioManager.STREAM_MUSIC, 100) } catch (_: Exception) { null }
+    private val main = Handler(Looper.getMainLooper())
+    private var ttsReady = false
+    private lateinit var tts: TextToSpeech
+
+    init {
+        tts = TextToSpeech(ctx.applicationContext) { st ->
+            ttsReady = st == TextToSpeech.SUCCESS
+            if (ttsReady) tts.language = Locale("pl", "PL")
+        }
+    }
+
+    var voice = true
+
+    /** gra najważniejszy z alertów */
+    fun play(fired: Set<Alert>) {
+        val a = fired.maxByOrNull { it.priority } ?: return
+        main.post {
+            when (a) {
+                Alert.FCW, Alert.PEDESTRIAN -> {
+                    // 3 szybkie, głośne piknięcia
+                    for (k in 0 until 3) main.postDelayed({ tone?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 180) }, k * 220L)
+                }
+                Alert.LDW_LEFT, Alert.LDW_RIGHT -> {
+                    tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+                }
+                Alert.HEADWAY -> tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
+                Alert.LEAD_MOVED -> tone?.startTone(ToneGenerator.TONE_PROP_PROMPT, 400)
+            }
+            if (voice && ttsReady) {
+                val text = when (a) {
+                    Alert.FCW -> "Uwaga, hamuj"
+                    Alert.PEDESTRIAN -> "Uwaga, pieszy"
+                    Alert.LDW_LEFT, Alert.LDW_RIGHT -> null   // przy pasie sam dźwięk, mowa by męczyła
+                    Alert.HEADWAY -> "Zachowaj odstęp"
+                    Alert.LEAD_MOVED -> "Ruszaj"
+                }
+                if (text != null) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas") }, 450)
+            }
+        }
+    }
+
+    fun release() {
+        tone?.release()
+        tts.shutdown()
+    }
+}

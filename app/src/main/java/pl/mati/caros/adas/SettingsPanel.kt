@@ -1,0 +1,156 @@
+package pl.mati.caros.adas
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import kotlin.math.roundToInt
+import kotlin.reflect.KMutableProperty0
+
+/** Panel ustawień + kalibracji w stylu CAR OS (wysuwany z prawej). */
+@SuppressLint("UseSwitchCompatOrMaterialCode", "SetTextI18n")
+class SettingsPanel(
+    ctx: Context,
+    private val p: Prefs,
+    private val onChange: () -> Unit,
+    private val onClose: () -> Unit,
+) : ScrollView(ctx) {
+
+    private val dp = resources.displayMetrics.density
+    private val col = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(px(20), px(18), px(20), px(24))
+    }
+    private val tinted = ArrayList<View>()
+
+    init {
+        isVerticalScrollBarEnabled = false
+        background = round(Ui.PANEL, 26f, Ui.BORDER)
+        addView(col)
+
+        val top = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        top.addView(TextView(ctx).apply {
+            text = "ADAS"; typeface = Ui.NUM; setTextColor(Ui.TEXT); setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(TextView(ctx).apply {
+            text = "Gotowe"; typeface = Ui.MEDIUM; gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setPadding(px(20), 0, px(20), 0)
+            setOnClickListener { onClose() }
+            tinted += this
+        }, LinearLayout.LayoutParams(-2, px(44)))
+        col.addView(top)
+
+        section("Kalibracja kamery", "Na prostej, auto na środku pasa: ustaw tak, żeby prowadnice (pas 3,5 m i 5/10/20/30 m) pokryły się z drogą.") {
+            slider(it, "Horyzont", p::horizon, 0.25f, 0.75f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
+            slider(it, "Początek maski", p::bonnet, 0.55f, 1.0f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
+            slider(it, "Kąt widzenia (poziomo)", p::hfov, 50f, 160f, 1f) { v -> "${v.roundToInt()}°" }
+            slider(it, "Wysokość kamery", p::camHeight, 0.8f, 2.2f, 0.01f) { v -> "${(v * 100).roundToInt()} cm" }
+            slider(it, "Przesunięcie kamery (+ w prawo)", p::camOffset, -0.6f, 0.6f, 0.01f) { v -> "${(v * 100).roundToInt()} cm" }
+        }
+        section("Ostrzeżenia", null) {
+            toggle(it, "Ostrzeganie przed kolizją", p::fcw)
+            slider(it, "Czułość – czas do zderzenia", p::fcwTtc, 1.2f, 3.5f, 0.1f) { v -> String.format("%.1f s", v).replace('.', ',') }
+            toggle(it, "Pilnowanie pasa", p::ldw)
+            slider(it, "Pilnowanie pasa od", p::ldwMinKmh, 30f, 100f, 5f) { v -> "${v.roundToInt()} km/h" }
+            toggle(it, "Ostrzeżenie o odstępie", p::headway)
+            toggle(it, "Piesi i rowerzyści", p::pedestrians)
+            toggle(it, "Auto przed tobą ruszyło", p::stopGo)
+        }
+        section("Inne", null) {
+            toggle(it, "Komunikaty głosowe", p::voice)
+            toggle(it, "Tryb diagnostyczny", p::showDebug)
+        }
+        applyAccent()
+    }
+
+    /** po zmianie akcentu z CAR OS */
+    fun applyAccent() {
+        val a = Ui.accent
+        val acc = ColorStateList.valueOf(a)
+        for (v in tinted) when (v) {
+            is SeekBar -> { v.progressTintList = acc; v.thumbTintList = acc; v.progressBackgroundTintList = ColorStateList.valueOf(Ui.TRACK) }
+            is Switch -> {
+                val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+                v.thumbTintList = ColorStateList(states, intArrayOf(a, Ui.MUTED))
+                v.trackTintList = ColorStateList(states, intArrayOf(Ui.alpha(a, 0.45f), Ui.TRACK))
+            }
+            is TextView -> { v.setTextColor(a); v.background = round(Ui.alpha(a, 0.16f), 22f, null) }
+        }
+    }
+
+    private fun section(title: String, hint: String?, body: (LinearLayout) -> Unit) {
+        col.addView(TextView(context).apply {
+            text = title; typeface = Ui.MEDIUM; setTextColor(Ui.MUTED)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(px(6), px(22), 0, px(8))
+        })
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = round(Ui.CARD, 22f, Ui.BORDER)
+            setPadding(px(18), px(10), px(18), px(12))
+        }
+        if (hint != null) card.addView(TextView(context).apply {
+            text = hint; typeface = Ui.BODY; setTextColor(Ui.DIM); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(0, px(4), 0, px(4))
+        })
+        body(card)
+        col.addView(card)
+    }
+
+    private fun slider(
+        parent: LinearLayout, label: String, prop: KMutableProperty0<Float>,
+        min: Float, max: Float, step: Float, fmt: (Float) -> String,
+    ) {
+        val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.BOTTOM }
+        row.addView(TextView(context).apply {
+            text = label; typeface = Ui.BODY; setTextColor(Ui.TEXT2); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        val value = TextView(context).apply { typeface = Ui.NUM; setTextColor(Ui.TEXT); setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f) }
+        row.addView(value)
+        value.text = fmt(prop.get())
+        val steps = ((max - min) / step).roundToInt()
+        val sb = SeekBar(context).apply {
+            this.max = steps
+            progress = ((prop.get() - min) / step).roundToInt().coerceIn(0, steps)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, pr: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    val v = min + pr * step
+                    prop.set(v); value.text = fmt(v); onChange()
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        tinted += sb
+        parent.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12) })
+        parent.addView(sb, LinearLayout.LayoutParams(-1, px(40)))
+    }
+
+    private fun toggle(parent: LinearLayout, label: String, prop: KMutableProperty0<Boolean>) {
+        val sw = Switch(context).apply {
+            text = label; typeface = Ui.BODY; setTextColor(Ui.TEXT); setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            gravity = Gravity.CENTER_VERTICAL
+            isChecked = prop.get()
+            setOnCheckedChangeListener { _, c -> prop.set(c); onChange() }
+        }
+        tinted += sw
+        parent.addView(sw, LinearLayout.LayoutParams(-1, px(56)))
+    }
+
+    private fun round(color: Int, r: Float, border: Int?) = GradientDrawable().apply {
+        setColor(color); cornerRadius = r * dp
+        if (border != null) setStroke(px(1), border)
+    }
+
+    private fun px(v: Int) = (v * dp).roundToInt()
+}
