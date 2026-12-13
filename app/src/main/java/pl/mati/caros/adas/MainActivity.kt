@@ -85,11 +85,11 @@ class MainActivity : AppCompatActivity() {
 
         override fun onSource(active: String) {
             val usb = active == "usb"
-            val vid = active == "video"
+            val vid = active == "video" || active == "fv"   // obraz rysowany jako bitmapa
             surface.visibility = if (usb) View.VISIBLE else View.GONE
             previewView.visibility = if (active == "phone") View.VISIBLE else View.GONE
             videoView.visibility = if (vid) View.VISIBLE else View.GONE
-            testBar.visibility = if (vid) View.VISIBLE else View.GONE
+            testBar.visibility = if (active == "video") View.VISIBLE else View.GONE
             if (!vid) videoView.setImageDrawable(null)
             overlay.fillCrop = active == "phone"
             if (active.isEmpty()) overlay.frame = null

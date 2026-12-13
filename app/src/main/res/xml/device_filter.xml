@@ -3,4 +3,6 @@
     <!-- każda kamera UVC (klasa USB 14 = video) -->
     <usb-device class="14" />
     <usb-device class="239" subclass="2" />
+    <!-- kamerki ADAS/DVR „FVSM” (udają pendrive, nie UVC) -->
+    <usb-device vendor-id="2385" product-id="5734" />
 </resources>

@@ -78,8 +78,22 @@ object Pipeline {
 
     private var owner: LifecycleOwner? = null
     private var camHelper: ICameraHelper? = null
+    private var fv: FvCamera? = null
+    private var usbReceiverOn = false
+
+    /** podłączenie kamerki FVSM (pendrive-kamera) w trakcie pracy */
+    private val usbReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            @Suppress("DEPRECATION")
+            val d = i.getParcelableExtra<UsbDevice>(android.hardware.usb.UsbManager.EXTRA_DEVICE) ?: return
+            if (d.vendorId != FvCamera.VID || d.productId != FvCamera.PID) return
+            if (i.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+                if (running && videoUri == null && prefs.source != "phone" && active != "fv") { stopCamera(); startCamera() }
+            }
+        }
+    }
     private var phone: PhoneCamera? = null
-    /** aktywne źródło: "usb", "phone" albo "" */
+    /** aktywne źródło: "usb" (UVC), "fv" (kamerka FVSM), "phone", "video" albo "" */
     @Volatile var active = ""
         private set
     private var startedSource = ""
@@ -139,6 +153,11 @@ object Pipeline {
             broadcast(null, force = true)
             return
         }
+        if (!usbReceiverOn) {
+            val f = android.content.IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            ContextCompat.registerReceiver(app, usbReceiver, f, ContextCompat.RECEIVER_EXPORTED)
+            usbReceiverOn = true
+        }
         startCamera()
         broadcast(null, force = true)
     }
@@ -147,6 +166,7 @@ object Pipeline {
         if (!running) return
         running = false
         speed.stop()
+        if (usbReceiverOn) { try { app.unregisterReceiver(usbReceiver) } catch (_: Exception) {}; usbReceiverOn = false }
         stopCamera()
         lastFrame = null
         setStatus("Zatrzymany")
@@ -248,6 +268,8 @@ object Pipeline {
         val src = prefs.source
         startedSource = src
         if (src != "phone") {
+            // kamerka FVSM (udaje pendrive) – ma pierwszeństwo przed UVC
+            if (startFv()) return
             camHelper = CameraHelper().apply { setStateCallback(stateCallback) }
             val dev = camHelper?.deviceList?.firstOrNull()
             if (dev != null) { camHelper?.selectDevice(dev); return }
@@ -255,7 +277,40 @@ object Pipeline {
         if (src == "usb") setStatus("Podłącz kamerę USB…") else usePhone()
     }
 
+    private fun startFv(): Boolean {
+        val usb = app.getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
+        if (FvCamera.find(usb) == null) return false
+        setActive("fv")
+        engine.reset(); lanes.reset()
+        setStatus("Kamera USB (FV)…")
+        val c = FvCamera(app,
+            sink = { data, w, h -> onFvFrame(data, w, h) },
+            show = { b -> viewer?.onVideoFrame(b) },
+            onState = { s -> setStatus(s.ifEmpty { detector?.error ?: "" }) },
+            onLost = {
+                main.post {
+                    if (active != "fv") return@post
+                    fv = null
+                    setActive(""); lastFrame = null
+                    if (prefs.source == "auto") usePhone() else setStatus("Podłącz kamerę USB…")
+                }
+            })
+        fv = c
+        return c.start()
+    }
+
+    private fun onFvFrame(data: ByteArray, w: Int, h: Int) {
+        if (active != "fv") return
+        val need = w * h * 3 / 2
+        if (!busy.compareAndSet(false, true)) return
+        if (buf.size != need) buf = ByteArray(need)
+        System.arraycopy(data, 0, buf, 0, need)
+        worker.execute { process(buf, w, h) }
+    }
+
     private fun stopCamera() {
+        fv?.stop()
+        fv = null
         video?.stop()
         video = null
         phone?.stop()
