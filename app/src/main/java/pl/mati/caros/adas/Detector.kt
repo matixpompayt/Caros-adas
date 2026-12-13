@@ -50,8 +50,8 @@ class Detector(ctx: Context, model: String = "auto", wantGpu: Boolean = true, th
         val gpuOk = wantGpu && try { CompatibilityList().isDelegateSupportedOnThisDevice } catch (_: Throwable) { false }
         val order = when (model) {
             "fast" -> listOf(FAST to false)
-            "accurate" -> listOf(ACC_GPU to true, ACC_CPU to false, FAST to false)
-            else -> listOf(ACC_GPU to true, FAST to false)
+            "accurate" -> listOf(ACC to true, ACC to false, FAST to false)
+            else -> listOf(ACC to true, FAST to false)
         }.filter { (_, g) -> !g || gpuOk }.ifEmpty { listOf(FAST to false) }
         val errors = ArrayList<String>()
         for ((file, useGpu) in order) {
@@ -174,8 +174,7 @@ class Detector(ctx: Context, model: String = "auto", wantGpu: Boolean = true, th
 
     companion object {
         const val FAST = "detect.tflite"
-        const val ACC_CPU = "efficientdet_lite0_int8.tflite"
-        const val ACC_GPU = "efficientdet_lite0_fp16.tflite"
+        const val ACC = "efficientdet_lite0.tflite"
         val LABELS = mapOf(0 to "osoba", 1 to "rower", 2 to "auto", 3 to "motocykl", 5 to "autobus", 7 to "ciężarówka", 9 to "światła")
     }
 }
