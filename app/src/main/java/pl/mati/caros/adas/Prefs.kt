@@ -50,6 +50,10 @@ class Prefs(ctx: Context) {
     var lockOnCollision by b("lockOnCollision", true)
     /** blokuj klip przy mocnym hamowaniu / uderzeniu */
     var lockOnBrake by b("lockOnBrake", true)
+    /** nagrywanie w pętli z kamery telefonu */
+    var phoneRecord by b("phoneRecord", true)
+    var segmentMin by f("segmentMin", 3f)
+    var loopGb by f("loopGb", 4f)
     var goReminder by b("goReminder", true)
 
     /** tryb nocny: "auto" (z jasności obrazu), "on", "off" */

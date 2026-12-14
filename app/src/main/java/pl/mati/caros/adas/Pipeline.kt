@@ -74,6 +74,9 @@ object Pipeline {
     val calibRunning get() = calib.running || bonnet.running
     private val bonnet = pl.mati.caros.adas.core.BonnetCalib()
     private var trips: TripRecorder? = null
+    /** nagrywanie w pętli z kamery telefonu */
+    var loop: LoopRecorder? = null
+        private set
     private val limits = pl.mati.caros.adas.core.SpeedLimitTracker()
     private var signReader: SignReader? = null
     private val engine = AdasEngine()
@@ -127,6 +130,7 @@ object Pipeline {
         app = ctx.applicationContext
         prefs = Prefs(app)
         trips = TripRecorder(app)
+        loop = LoopRecorder(app, prefs) { s -> setNotice(s) }
         signReader = SignReader { v ->
             if (limits.add(SystemClock.elapsedRealtime(), v) && prefs.announceLimit) alerts.say("Ograniczenie $v")
         }
@@ -219,6 +223,11 @@ object Pipeline {
     }
 
     val isInit get() = ::prefs.isInitialized
+
+    /** ponowne uruchomienie kamery (np. włączenie / wyłączenie nagrywania z telefonu) */
+    fun restartCamera() {
+        main.post { if (running && videoUri == null && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() } }
+    }
 
     fun settingsChanged() {
         cfgDirty = true
@@ -359,8 +368,20 @@ object Pipeline {
 
     /** Zablokuj bieżący klip na karcie kamerki. [reason] do komunikatu. */
     fun lockClip(reason: String) {
-        val c = fvCamera ?: run { setNotice("Nagrywanie działa tylko z kamerką FV"); return }
         val now = SystemClock.elapsedRealtime()
+        val c = fvCamera
+        if (c == null) {
+            // kamera telefonu: nagrywanie w pętli w pamięci telefonu
+            val l = loop
+            if (l == null || !l.active) { setNotice("Nagrywanie nie działa – włącz je w ustawieniach (kamera telefonu) albo podłącz kamerkę FV"); return }
+            if (now - lastLockTry < 15_000) return
+            lastLockTry = now
+            l.lock()
+            lastLockAt = System.currentTimeMillis()
+            setNotice("Klip zapisany ($reason)")
+            broadcast(lastFrame, force = true)
+            return
+        }
         if (now - lastLockTry < 15_000) return          // jeden klip na zdarzenie
         lastLockTry = now
         kotlin.concurrent.thread(name = "fv-lock") {
@@ -376,8 +397,15 @@ object Pipeline {
     /** lista nagrań do CAR OS: broadcast pl.mati.caros.adas.RECORDINGS (json) */
     fun sendRecordings() {
         val c = fvCamera
+        val l = loop
         kotlin.concurrent.thread(name = "fv-list") {
-            val j = org.json.JSONObject().put("available", c != null)
+            val phone = c == null && l != null && active == "phone"
+            val j = org.json.JSONObject().put("available", c != null || phone).put("source", if (c != null) "fv" else "phone")
+            if (phone && l != null) {
+                j.put("sd", true).put("recording", l.active)
+                j.put("locked", org.json.JSONArray(l.files(1).take(20).map { it.name }))
+                j.put("normal", org.json.JSONArray(l.files(0).take(10).map { it.name }))
+            }
             if (c != null) {
                 val st = c.state
                 j.put("sd", st?.hasSd == true).put("recording", st?.recording == true)
@@ -459,7 +487,7 @@ object Pipeline {
         setActive("phone")
         engine.reset(); lanes.reset()
         setStatus(detector?.error ?: "")
-        val p = PhoneCamera(o, app) { onPhoneFrame(it) }
+        val p = PhoneCamera(o, app, { onPhoneFrame(it) }, loop)
         phone = p
         p.setPreview(previewView)
         p.start { e -> setStatus("Kamera telefonu: $e") }
@@ -647,7 +675,7 @@ object Pipeline {
             .putExtra("test", active == "video")
             .putExtra("night", night)
             .putExtra("limit", f?.limit ?: 0)
-            .putExtra("camRec", fv?.state?.recording == true)
+            .putExtra("camRec", fv?.state?.recording == true || loop?.active == true)
             .putExtra("camSd", fv?.state?.hasSd == true)
             .putExtra("lockedAt", lastLockAt)
         try { app.sendBroadcast(i) } catch (_: Exception) {}

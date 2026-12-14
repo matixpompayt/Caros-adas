@@ -105,7 +105,10 @@ class SettingsPanel(
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
             toggle(it, "Znak STOP", p::stopSign)
         }
-        section("Nagrania (karta w kamerce FV)", "Kamerka nagrywa sama w pętli. ADAS blokuje bieżący klip przed nadpisaniem przy zdarzeniach albo na przycisk ●.") {
+        section("Nagrania", "Kamerka FV nagrywa sama na swoją kartę. Z kamerą telefonu nagrywa ADAS – w pętli, w pamięci telefonu. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
+            toggle(it, "Nagrywaj z kamery telefonu", p::phoneRecord) { Pipeline.restartCamera() }
+            slider(it, "Długość pliku (telefon)", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }
+            slider(it, "Miejsce na pętlę (telefon)", p::loopGb, 1f, 32f, 1f) { v -> "${v.roundToInt()} GB" }
             toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)
             toggle(it, "Zapisz klip przy mocnym hamowaniu / uderzeniu", p::lockOnBrake)
             it.addView(button(context, primary = false).apply {

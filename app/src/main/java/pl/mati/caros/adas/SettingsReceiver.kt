@@ -52,6 +52,7 @@ class SettingsReceiver : BroadcastReceiver() {
         "gpu" -> p.gpu = v
         "lockOnCollision" -> p.lockOnCollision = v
         "lockOnBrake" -> p.lockOnBrake = v
+        "phoneRecord" -> { p.phoneRecord = v; if (Pipeline.isInit) Pipeline.restartCamera(); Unit }
         "signs" -> p.signs = v
         "announceLimit" -> p.announceLimit = v
         "speeding" -> p.speeding = v
@@ -63,6 +64,8 @@ class SettingsReceiver : BroadcastReceiver() {
         "fcwTtc" -> p.fcwTtc = v.coerceIn(1.2f, 3.5f)
         "ldwMinKmh" -> p.ldwMinKmh = v.coerceIn(30f, 100f)
         "speedTol" -> p.speedTol = v.coerceIn(0f, 20f)
+        "segmentMin" -> p.segmentMin = v.coerceIn(1f, 10f)
+        "loopGb" -> p.loopGb = v.coerceIn(1f, 32f)
         else -> {}
     }
 
@@ -79,8 +82,8 @@ class SettingsReceiver : BroadcastReceiver() {
         const val REPLY = "pl.mati.caros.adas.SETTINGS"
         const val LOCK = "pl.mati.caros.adas.LOCK"
         const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
-        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "signs", "announceLimit", "speeding", "stopSign")
-        val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol")
+        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign")
+        val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb")
         val KEYS_STR = listOf("nightMode", "model", "source")
 
         fun send(ctx: Context, p: Prefs) {
@@ -90,6 +93,7 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("stopGo", p.stopGo).put("goReminder", p.goReminder).put("greenLight", p.greenLight)
                 .put("voice", p.voice).put("gpu", p.gpu)
                 .put("lockOnCollision", p.lockOnCollision).put("lockOnBrake", p.lockOnBrake)
+                .put("phoneRecord", p.phoneRecord).put("segmentMin", p.segmentMin.toDouble()).put("loopGb", p.loopGb.toDouble())
                 .put("signs", p.signs).put("announceLimit", p.announceLimit).put("speeding", p.speeding)
                 .put("speedTol", p.speedTol.toDouble()).put("stopSign", p.stopSign)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())

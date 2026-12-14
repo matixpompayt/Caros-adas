@@ -23,7 +23,9 @@ class PhoneCamera(
     private val owner: LifecycleOwner,
     private val ctx: Context,
     private val onFrame: (ImageProxy) -> Unit,   // odbiorca MUSI zamknąć ImageProxy
+    private val loop: LoopRecorder? = null,      // nagrywanie w pętli (null = bez nagrywania)
 ) {
+    private var video: androidx.camera.video.VideoCapture<androidx.camera.video.Recorder>? = null
     private var provider: ProcessCameraProvider? = null
     private val exec = Executors.newSingleThreadExecutor { r -> Thread(r, "phone-cam") }
     private var view: PreviewView? = null
@@ -71,19 +73,40 @@ class PhoneCamera(
         analysis.setAnalyzer(exec) { img -> onFrame(img) }
         p.unbindAll()
         val v = view
-        if (v != null) {
-            val preview = Preview.Builder()
+        val preview = v?.let {
+            Preview.Builder()
                 .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
-                .build()
-            preview.setSurfaceProvider(v.surfaceProvider)
-            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-        } else {
-            p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                .build().also { pr -> pr.setSurfaceProvider(it.surfaceProvider) }
         }
+        val base = listOfNotNull<androidx.camera.core.UseCase>(preview, analysis)
+        // nagrywanie: VideoCapture razem z analizą (i podglądem); gdy telefon nie da rady – bez nagrywania
+        if (loop != null) {
+            val vc = video ?: androidx.camera.video.VideoCapture.withOutput(
+                androidx.camera.video.Recorder.Builder()
+                    .setQualitySelector(
+                        androidx.camera.video.QualitySelector.from(
+                            androidx.camera.video.Quality.HD,
+                            androidx.camera.video.FallbackStrategy.lowerQualityOrHigherThan(androidx.camera.video.Quality.SD),
+                        )
+                    ).build()
+            ).also { video = it }
+            try {
+                p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, *(base + vc).toTypedArray())
+                loop.attach(vc)
+                return
+            } catch (e: Exception) {
+                p.unbindAll()
+                video = null
+                loop.attach(null)
+                onError("Nagrywanie niedostępne na tym telefonie (${e.message})")
+            }
+        }
+        p.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, *base.toTypedArray())
     }
 
     fun stop() {
         running = false
+        loop?.detach()
         try { provider?.unbindAll() } catch (_: Exception) {}
     }
 

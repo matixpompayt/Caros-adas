@@ -73,6 +73,7 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.3.4")
     implementation("androidx.lifecycle:lifecycle-service:2.6.2")
     implementation("androidx.camera:camera-view:1.3.4")
+    implementation("androidx.camera:camera-video:1.3.4")
     // OCR liczb na znakach (na urządzeniu, model w APK)
     implementation("com.google.mlkit:text-recognition:16.0.1")
     // TensorFlow Lite – detekcja aut / pieszych
