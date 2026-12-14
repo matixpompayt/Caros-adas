@@ -594,7 +594,8 @@ object Pipeline {
             if (night) raw = raw.filter { d -> !d.isVehicle || d.score >= 0.6f || pl.mati.caros.adas.core.TailLights.hasRed(nv21, w, h, d) }
             // kolor sygnalizatorów
             val dets = if (cfg.greenLight) raw.map { d -> if (d.isTrafficLight) d.copy(color = pl.mati.caros.adas.core.TrafficLight.classify(nv21, w, h, d)) else d } else raw
-            val ln = lanes.process(nv21, w, h, c)
+            val kmhNow = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
+            val ln = lanes.process(nv21, w, h, c, kmhNow, t0)
             val kmh = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
 
             if (calib.running || bonnet.running) {

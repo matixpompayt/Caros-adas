@@ -23,11 +23,19 @@ class LaneDetector {
     private var rightHits = 0
     private val rnd = Random(7)
 
+    /** punkty z poprzednich klatek – linie przerywane mają w jednej klatce mało punktów */
+    private val history = ArrayDeque<Pair<Long, List<Pt>>>()
+
     fun reset() {
         left = null; right = null; leftMiss = 99; rightMiss = 99; leftHits = 0; rightHits = 0
+        history.clear()
     }
 
-    fun process(yPlane: ByteArray, w: Int, h: Int, cam: Cam): Result {
+    /**
+     * [speedKmh] / [tMs] – gdy podane, punkty z ostatnich ~0,5 s są przesuwane o przejechaną drogę
+     * i dokładane do dopasowania (kreski linii przerywanej „wypełniają” przerwy).
+     */
+    fun process(yPlane: ByteArray, w: Int, h: Int, cam: Cam, speedKmh: Float? = null, tMs: Long = -1L): Result {
         val pts = ArrayList<Pt>(512)
         val yStart = (cam.yh + cam.heightM * cam.f / MAX_Z).roundToInt().coerceAtLeast(cam.yh.toInt() + 4)
         val yEnd = (cam.yb.toInt() - 1).coerceAtMost(h - 1)
@@ -66,10 +74,25 @@ class LaneDetector {
             y -= ROW_STEP
         }
 
-        val lPts = pts.filter { p -> left?.let { abs(p.x - it.xAt(p.y)) < TRACK_GATE } ?: (p.x in -2.6f..-0.4f) }
-        val rPts = pts.filter { p -> right?.let { abs(p.x - it.xAt(p.y)) < TRACK_GATE } ?: (p.x in 0.4f..2.6f) }
-        var nl = fit(lPts)
-        var nr = fit(rPts)
+        // akumulacja: bieżące + przesunięte punkty z poprzednich klatek
+        val fitPts: List<Pt>
+        if (tMs >= 0) {
+            while (history.isNotEmpty() && (tMs - history.first().first > HIST_MS || history.first().first > tMs)) history.removeFirst()
+            val v = (speedKmh ?: 0f) / 3.6f
+            val acc = ArrayList<Pt>(pts.size * 3)
+            acc.addAll(pts)
+            for ((t, old) in history) {
+                val dz = v * (tMs - t) / 1000f
+                for (p in old) { val z = p.y - dz; if (z > 1.5f) acc += Pt(p.x, z) }
+            }
+            history.addLast(tMs to pts)
+            fitPts = acc
+        } else fitPts = pts
+
+        val lPts = fitPts.filter { p -> left?.let { abs(p.x - it.xAt(p.y)) < TRACK_GATE } ?: (p.x in -2.6f..-0.4f) }
+        val rPts = fitPts.filter { p -> right?.let { abs(p.x - it.xAt(p.y)) < TRACK_GATE } ?: (p.x in 0.4f..2.6f) }
+        var nl = fit(lPts, left != null)
+        var nr = fit(rPts, right != null)
         if (nl != null && nr != null) {
             val lw = nr.a - nl.a
             if (lw < 2.3f || lw > 4.9f) { nl = null; nr = null }
@@ -103,8 +126,11 @@ class LaneDetector {
 
     private fun tol(z: Float) = 0.08f + 0.006f * z
 
-    private fun fit(p: List<Pt>): LaneLine? {
-        if (p.size < MIN_INLIERS) return null
+    private fun fit(p: List<Pt>, tracking: Boolean): LaneLine? {
+        // śledzona linia: wystarczy mniej punktów (przerwa między kreskami)
+        val minIn = if (tracking) MIN_INLIERS_TRACK else MIN_INLIERS
+        val minSpan = if (tracking) MIN_SPAN_TRACK else MIN_SPAN
+        if (p.size < minIn) return null
         var bestIn: List<Pt> = emptyList()
         repeat(RANSAC_IT) {
             val p1 = p[rnd.nextInt(p.size)]
@@ -117,10 +143,10 @@ class LaneDetector {
             val inl = p.filter { abs(it.x - (a + b * it.y)) < tol(it.y) }
             if (inl.size > bestIn.size) bestIn = inl
         }
-        if (bestIn.size < MIN_INLIERS) return null
+        if (bestIn.size < minIn) return null
         val zMin = bestIn.minOf { it.y }
         val zMax = bestIn.maxOf { it.y }
-        if (zMax - zMin < MIN_SPAN) return null
+        if (zMax - zMin < minSpan) return null
         val quad = zMax - zMin > 15f && bestIn.size >= 14
         val coef = leastSquares(bestIn, quad) ?: return null
         val c = coef[2].coerceIn(-0.004f, 0.004f)
@@ -164,9 +190,12 @@ class LaneDetector {
         const val TRACK_GATE = 0.45f   // m – okno śledzenia wokół poprzedniej linii
         const val MIN_INLIERS = 7
         const val MIN_SPAN = 5f        // m
+        const val MIN_INLIERS_TRACK = 5
+        const val MIN_SPAN_TRACK = 3f
+        const val HIST_MS = 500L
         const val MAX_SLOPE = 0.18f
         const val RANSAC_IT = 70
-        const val KEEP = 6             // ile klatek trzymać linię bez wykrycia
+        const val KEEP = 10            // ile klatek trzymać linię bez wykrycia (przerwy w przerywanej)
         const val CONFIRM = 3          // ile klatek z rzędu żeby uznać linię
     }
 }
