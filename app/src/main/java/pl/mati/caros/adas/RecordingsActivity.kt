@@ -71,7 +71,12 @@ class RecordingsActivity : AppCompatActivity() {
         src = intent.getStringExtra("src") ?: if (Pipeline.fvCamera != null) "fv" else "phone"
         selectSrc(src)
         selectTab(type)
-        val name = intent.getStringExtra("name")
+        var name = intent.getStringExtra("name")
+        // z CAR OS przychodzi sama nazwa pliku z telefonu – znajdź pełną ścieżkę
+        if (src == "phone" && name != null && !name.startsWith("/")) {
+            val l = Pipeline.loop
+            name = listOfNotNull(l?.lockedDir, l?.loopDir).map { java.io.File(it, name!!) }.firstOrNull { it.exists() }?.absolutePath
+        }
         if (name != null) play(name) else load()
         main.post(ticker)
     }
