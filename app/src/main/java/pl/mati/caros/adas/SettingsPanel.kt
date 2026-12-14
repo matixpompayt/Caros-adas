@@ -105,14 +105,19 @@ class SettingsPanel(
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
             toggle(it, "Znak STOP", p::stopSign)
         }
-        section("Nagrania", "Kamerka FV nagrywa sama na swoją kartę. Z kamerą telefonu nagrywa ADAS – w pętli, w pamięci telefonu. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
+        section("Nagrania", "Kamerka FV nagrywa na swoją kartę, do radia albo w oba miejsca. W radiu ADAS nagrywa w pętli – najstarsze pliki kasują się same. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
+            label(it, "Kamerka FV nagrywa na")
+            choice(it, listOf("camera" to "Kartę w kamerce", "radio" to "Radio", "both" to "Oba"), { p.fvRecordTo }, { v -> p.fvRecordTo = v; Pipeline.restartCamera() })
+            label(it, "Zapis w radiu")
+            val sd = Pipeline.loop?.sdAvailable() == true
+            choice(it, listOf("internal" to "Pamięć wewnętrzna", "sd" to if (sd) "Karta SD w radiu" else "Karta SD (brak)"), { p.recStorage }, { v -> p.recStorage = v; Pipeline.restartCamera() })
             toggle(it, "Nagrywaj z kamery telefonu", p::phoneRecord) { Pipeline.restartCamera() }
-            slider(it, "Długość pliku (telefon)", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }
-            slider(it, "Miejsce na pętlę (telefon)", p::loopGb, 1f, 32f, 1f) { v -> "${v.roundToInt()} GB" }
+            slider(it, "Długość pliku", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }
+            slider(it, "Miejsce na pętlę w radiu", p::loopGb, 1f, 32f, 1f) { v -> "${v.roundToInt()} GB" }
             toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)
             toggle(it, "Zapisz klip przy mocnym hamowaniu / uderzeniu", p::lockOnBrake)
             it.addView(button(context, primary = false).apply {
-                text = "Nagrania z karty…"; setOnClickListener { onOpenRecordings() }
+                text = "Nagrania…"; setOnClickListener { onOpenRecordings() }
                 tinted += this
             }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10); bottomMargin = px(4) })
         }
@@ -277,6 +282,13 @@ class SettingsPanel(
         }
         tinted += sw
         parent.addView(sw, LinearLayout.LayoutParams(-1, px(56)))
+    }
+
+    private fun label(parent: LinearLayout, s: String) {
+        parent.addView(TextView(context).apply {
+            text = s; typeface = Ui.BODY; setTextColor(Ui.TEXT2); setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setPadding(0, px(12), 0, 0)
+        })
     }
 
     private fun choice(parent: LinearLayout, opts: List<Pair<String, String>>, get: () -> String, put: (String) -> Unit) {

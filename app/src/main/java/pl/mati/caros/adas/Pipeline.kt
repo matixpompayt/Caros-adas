@@ -348,13 +348,24 @@ object Pipeline {
                 main.post {
                     if (active != "fv") return@post
                     fv = null
+                    loop?.detach()
                     setActive(""); lastFrame = null
                     if (prefs.source == "auto") usePhone() else setStatus("Podłącz kamerę USB…")
                 }
             })
         fv = c
+        c.camRecord = prefs.fvRecordTo != "radio"
+        if (prefs.fvRecordTo != "camera") {
+            loop?.attachFrames()
+            c.onJpeg = { d, off, len -> loop?.frameJpeg(d, off, len) }
+        }
         return c.start()
     }
+
+    /** nagrania kamerki FV idą (też) do radia */
+    private val fvToRadio get() = fv != null && prefs.fvRecordTo != "camera"
+    /** lista nagrań z radia zamiast karty kamerki */
+    val recordingsLocal get() = fvCamera == null || prefs.fvRecordTo == "radio"
 
     // ------------------------------------------------------------ nagrania (karta w kamerce FV)
 
@@ -370,10 +381,11 @@ object Pipeline {
     fun lockClip(reason: String) {
         val now = SystemClock.elapsedRealtime()
         val c = fvCamera
-        if (c == null) {
-            // kamera telefonu: nagrywanie w pętli w pamięci telefonu
+        val radio = fvToRadio
+        if (c == null || prefs.fvRecordTo == "radio") {
+            // nagrywanie w pętli w pamięci radia / telefonu
             val l = loop
-            if (l == null || !l.active) { setNotice("Nagrywanie nie działa – włącz je w ustawieniach (kamera telefonu) albo podłącz kamerkę FV"); return }
+            if (l == null || !l.active) { setNotice(if (c != null) "Nagrywanie w radiu nie działa" else "Nagrywanie nie działa – włącz je w ustawieniach (kamera telefonu) albo podłącz kamerkę FV"); return }
             if (now - lastLockTry < 15_000) return
             lastLockTry = now
             l.lock()
@@ -384,8 +396,9 @@ object Pipeline {
         }
         if (now - lastLockTry < 15_000) return          // jeden klip na zdarzenie
         lastLockTry = now
+        if (radio) loop?.lock()
         kotlin.concurrent.thread(name = "fv-lock") {
-            val ok = c.lockClip()
+            val ok = c.lockClip() || (radio && loop?.active == true)
             if (ok) lastLockAt = System.currentTimeMillis()
             setNotice(if (ok) "Klip zapisany ($reason)" else "Nie udało się zablokować klipu")
             broadcast(lastFrame, force = true)
@@ -399,14 +412,14 @@ object Pipeline {
         val c = fvCamera
         val l = loop
         kotlin.concurrent.thread(name = "fv-list") {
-            val phone = c == null && l != null && active == "phone"
-            val j = org.json.JSONObject().put("available", c != null || phone).put("source", if (c != null) "fv" else "phone")
-            if (phone && l != null) {
+            val local = l != null && (if (c != null) prefs.fvRecordTo == "radio" else active == "phone")
+            val j = org.json.JSONObject().put("available", c != null || local).put("source", if (c != null && !local) "fv" else "phone")
+            if (local && l != null) {
                 j.put("sd", true).put("recording", l.active)
                 j.put("locked", org.json.JSONArray(l.files(1).take(20).map { it.name }))
                 j.put("normal", org.json.JSONArray(l.files(0).take(10).map { it.name }))
             }
-            if (c != null) {
+            else if (c != null) {
                 val st = c.state
                 j.put("sd", st?.hasSd == true).put("recording", st?.recording == true)
                 j.put("locked", org.json.JSONArray(c.files(1).sortedDescending().take(20)))
@@ -469,6 +482,7 @@ object Pipeline {
     }
 
     private fun stopCamera() {
+        if (fv != null) loop?.detach()
         fv?.stop()
         fv = null
         video?.stop()

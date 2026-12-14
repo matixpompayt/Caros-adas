@@ -55,6 +55,11 @@ class FvCamera(
         private set
     /** false = nie podawaj klatek do analizy (np. podczas odtwarzania nagrań) */
     @Volatile var analyze = true
+    /** surowe klatki JPEG z podglądu na żywo (nagrywanie w radiu); null = nie nagrywamy */
+    @Volatile var onJpeg: ((ByteArray, Int, Int) -> Unit)? = null
+    /** czy kamerka ma nagrywać na swoją kartę (false = nagrywa tylko radio) */
+    @Volatile var camRecord = true
+    private var recApplied = false
     /** true = pętla obrazu stoi (np. pobieranie pliku) */
     @Volatile private var hold = false
     @Volatile private var holding = false
@@ -166,6 +171,7 @@ class FvCamera(
                 var start = 0
                 while (start < 64 && !(data[start] == 0xFF.toByte() && data[start + 1] == 0xD8.toByte())) start++
                 if (start >= 64) continue
+                if (analyze && state?.playback != true) onJpeg?.invoke(data, start, len - start)
                 bi = (bi + 1) % bmps.size
                 opts.inBitmap = bmps[bi]
                 val bmp = try {
@@ -177,6 +183,7 @@ class FvCamera(
                 bmps[bi] = bmp
                 if (!checked || msg) { checked = true; msg = false; onState("") }
                 if (!timeSynced) { timeSynced = true; syncTime() }
+                if (!recApplied) state?.let { st -> recApplied = true; if (st.hasSd && !st.playback && st.recording != camRecord) setRecording(camRecord) }
                 lastGood = android.os.SystemClock.elapsedRealtime()
                 show(bmp)
                 // NV21 do analizy (co klatkę – odbiorca sam pomija, gdy zajęty)
@@ -382,7 +389,7 @@ class FvCamera(
         cmd(0x42, 1, 0)
         val t0 = android.os.SystemClock.elapsedRealtime()
         while (android.os.SystemClock.elapsedRealtime() - t0 < 4000 && state?.playback == true) Thread.sleep(100)
-        if (state?.recording != true) setRecording(true)
+        if (camRecord && state?.recording != true) setRecording(true)
         analyze = true
     }
 

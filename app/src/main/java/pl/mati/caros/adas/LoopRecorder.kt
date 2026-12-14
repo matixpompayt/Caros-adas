@@ -2,9 +2,19 @@ package pl.mati.caros.adas
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.graphics.Rect
+import android.media.MediaCodec
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.StatFs
+import android.view.Surface
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
@@ -15,71 +25,96 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Nagrywanie w pętli z kamery telefonu (CameraX VideoCapture), jak rejestrator:
- *  - pliki po [Prefs.segmentMin] min w  Android/data/…/files/Movies/CarOS ADAS/loop,
- *  - najstarsze kasowane, gdy pętla przekroczy [Prefs.loopGb] GB,
- *  - blokada: bieżący i poprzedni plik idą do …/locked (nie są kasowane).
+ * Nagrywanie w pętli w pamięci radia / telefonu, jak rejestrator.
+ * Dwa tryby:
+ *  - kamera telefonu: CameraX VideoCapture ([attach]),
+ *  - kamerka FV: klatki JPEG z podglądu kodowane sprzętowo do MP4 ([attachFrames] + [frameJpeg]).
+ * Pliki po [Prefs.segmentMin] min w  Android/data/…/files/Movies/CarOS ADAS/loop  w pamięci wewnętrznej
+ * albo na karcie SD w radiu ([Prefs.recStorage]); najstarsze kasowane, gdy pętla przekroczy [Prefs.loopGb] GB
+ * albo zaczyna brakować miejsca; blokada: bieżący i poprzedni plik idą do …/locked.
  */
 class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private val onInfo: (String) -> Unit) {
 
     private val main = Handler(Looper.getMainLooper())
     private var capture: VideoCapture<Recorder>? = null
     private var rec: Recording? = null
-    private var current: File? = null
+    @Volatile private var current: File? = null
     private var previous: File? = null
-    private var lockCurrent = false
+    /** pliki do zablokowania po zamknięciu (wątek główny) */
+    private val toLock = HashSet<File>()
     @Volatile var active = false
         private set
+    /** "" / "camera" (telefon) / "frames" (kamerka FV) */
+    @Volatile private var mode = ""
+
+    private val nameFmt = SimpleDateFormat("yyyy_MM_dd_HH_mm_ss", Locale.US)
+
+    // ------------------------------------------------------------ miejsce zapisu
+
+    private fun volumes(): List<File> = try {
+        ctx.getExternalFilesDirs(Environment.DIRECTORY_MOVIES).filterNotNull()
+            .filter { Environment.getExternalStorageState(it) == Environment.MEDIA_MOUNTED }
+    } catch (_: Exception) { emptyList() }
+
+    /** czy w radiu jest karta SD (druga pamięć) */
+    fun sdAvailable() = volumes().size > 1
+
+    /** wolne miejsce w wybranej pamięci [GB] */
+    fun freeGb(): Float = try { StatFs(base().path).availableBytes / 1e9f } catch (_: Exception) { -1f }
+
+    private fun base(): File {
+        val v = volumes()
+        val root = if (prefs.recStorage == "sd" && v.size > 1) v[1] else v.firstOrNull() ?: ctx.filesDir
+        return File(root, "CarOS ADAS")
+    }
+
+    private fun bases(): List<File> = (volumes().ifEmpty { listOf(ctx.filesDir) }).map { File(it, "CarOS ADAS") }
 
     val loopDir: File get() = File(base(), "loop").apply { mkdirs() }
     val lockedDir: File get() = File(base(), "locked").apply { mkdirs() }
-    private fun base() = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: ctx.filesDir, "CarOS ADAS")
 
-    private val nameFmt = SimpleDateFormat("yyyy_MM_dd_HH_mm_ss", Locale.US)
+    /** pełna ścieżka pliku po samej nazwie (z CAR OS) */
+    fun find(name: String): File? = bases().flatMap { listOf(File(it, "locked/$name"), File(it, "loop/$name")) }.firstOrNull { it.exists() }
+
+    // ------------------------------------------------------------ kamera telefonu (CameraX)
 
     /** kamera (ponownie) podpięta – zacznij / kontynuuj nagrywanie */
     fun attach(vc: VideoCapture<Recorder>?) {
         main.post {
+            if (mode == "frames") return@post
             stopSegment(restart = false)
             capture = vc
-            if (vc != null && prefs.phoneRecord) { active = true; startSegment() } else active = false
+            if (vc != null && prefs.phoneRecord) { mode = "camera"; active = true; startSegment() } else { active = false; mode = "" }
         }
     }
 
     /** koniec (ADAS zatrzymany / inne źródło) */
     fun detach() = main.post {
+        if (mode == "frames") { stopFrames(); return@post }
         active = false
+        mode = ""
         stopSegment(restart = false)
         capture = null
     }
 
-    /** zablokuj bieżący i poprzedni plik */
-    fun lock(): Boolean {
-        if (!active) return false
-        main.post {
-            lockCurrent = true
-            previous?.let { moveToLocked(it); previous = null }
-        }
-        return true
-    }
-
-    private val cut = Runnable { stopSegment(restart = true) }
+    private val cut = Runnable { if (mode == "frames") cutFrames() else stopSegment(restart = true) }
 
     @SuppressLint("MissingPermission")
     private fun startSegment() {
         val vc = capture ?: return
         if (!active) return
-        val f = File(loopDir, nameFmt.format(Date()) + ".mp4")
+        val f = newFile()
         current = f
-        lockCurrent = false
         try {
             rec = vc.output.prepareRecording(ctx, FileOutputOptions.Builder(f).build())
                 .start(ContextCompat.getMainExecutor(ctx)) { e ->
-                    if (e is VideoRecordEvent.Finalize) onFinalized(f, e)
+                    if (e is VideoRecordEvent.Finalize) segmentDone(f, ok = !e.hasError() || (f.exists() && f.length() >= 50_000))
                 }
-            main.postDelayed(cut, prefs.segmentMin.toLong().coerceIn(1, 10) * 60_000L)
+            main.postDelayed(cut, segmentMs())
         } catch (e: Exception) {
             active = false
             onInfo("Nagrywanie: ${e.message}")
@@ -96,46 +131,237 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         try { r.stop() } catch (_: Exception) {}
     }
 
-    private fun onFinalized(f: File, e: VideoRecordEvent.Finalize) {
-        if (e.hasError() && (!f.exists() || f.length() < 50_000)) {
+    // ------------------------------------------------------------ kamerka FV (klatki JPEG → MP4)
+
+    private val enc = Executors.newSingleThreadExecutor { r -> Thread(r, "fv-rec") }
+    private val encBusy = AtomicBoolean(false)
+    private var jpeg = ByteArray(0)
+    private var jpegLen = 0
+    private var encoder: FrameEncoder? = null     // tylko na wątku fv-rec
+    private var frameBmp: Bitmap? = null
+    private var failed = false
+
+    /** kamerka FV podpięta – nagrywaj jej obraz do pamięci radia */
+    fun attachFrames() = main.post {
+        if (mode == "camera") stopSegment(restart = false)
+        capture = null
+        mode = "frames"
+        active = true
+        failed = false
+        main.removeCallbacks(cut)
+        main.postDelayed(cut, segmentMs())
+    }
+
+    /** klatka JPEG z kamerki (wątek kamerki); gdy koder zajęty – pomijamy */
+    fun frameJpeg(data: ByteArray, off: Int, len: Int) {
+        if (mode != "frames" || !active) return
+        if (!encBusy.compareAndSet(false, true)) return
+        if (jpeg.size < len) jpeg = ByteArray(len + 65536)
+        System.arraycopy(data, off, jpeg, 0, len)
+        jpegLen = len
+        enc.execute {
+            try { encodeFrame() } catch (e: Throwable) { encFail(e) } finally { encBusy.set(false) }
+        }
+    }
+
+    private fun encodeFrame() {
+        if (mode != "frames" || failed) return
+        val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = frameBmp }
+        val bmp = try { BitmapFactory.decodeByteArray(jpeg, 0, jpegLen, o) } catch (_: IllegalArgumentException) {
+            BitmapFactory.decodeByteArray(jpeg, 0, jpegLen)
+        } ?: return
+        frameBmp = bmp
+        var e = encoder
+        if (e == null) {
+            val f = newFile()
+            e = FrameEncoder(f, bmp.width, bmp.height)
+            encoder = e
+            current = f
+        }
+        e.draw(bmp)
+    }
+
+    private fun encFail(t: Throwable) {
+        failed = true
+        val e = encoder
+        encoder = null
+        e?.let { try { it.finish() } catch (_: Throwable) {} ; main.post { segmentDone(it.file, ok = it.frames > 10) } }
+        main.post { active = false }
+        onInfo("Nagrywanie w radiu nie działa: ${t.message ?: t.javaClass.simpleName}")
+    }
+
+    /** koniec pliku – zamknij bieżący, następny zacznie się z kolejną klatką */
+    private fun cutFrames() {
+        main.postDelayed(cut, segmentMs())
+        enc.execute { closeEncoder() }
+    }
+
+    private fun closeEncoder() {
+        val e = encoder ?: return
+        encoder = null
+        try { e.finish() } catch (_: Throwable) {}
+        main.post { segmentDone(e.file, ok = e.frames > 10) }
+    }
+
+    private fun stopFrames() {
+        main.removeCallbacks(cut)
+        active = false
+        mode = ""
+        enc.execute { closeEncoder(); frameBmp = null }
+    }
+
+    // ------------------------------------------------------------ wspólne
+
+    private fun segmentMs() = prefs.segmentMin.toLong().coerceIn(1, 10) * 60_000L
+
+    private fun newFile(): File = File(loopDir, nameFmt.format(Date()) + ".mp4")
+
+    /** zablokuj bieżący i poprzedni plik */
+    fun lock(): Boolean {
+        if (!active) return false
+        main.post {
+            current?.let { toLock += it }
+            previous?.let { moveToLocked(it); previous = null }
+        }
+        return true
+    }
+
+    /** plik zamknięty (wątek główny) */
+    private fun segmentDone(f: File, ok: Boolean) {
+        if (!ok || !f.exists() || f.length() < 50_000) {
             f.delete()
-        } else if (lockCurrent && f == current) {
+        } else if (toLock.remove(f)) {
             moveToLocked(f)
-            previous = null
+            if (previous == f) previous = null
         } else {
             previous = f
         }
+        toLock.remove(f)
         if (f == current) current = null
         trim()
-        if (restartAfter && active) { restartAfter = false; startSegment() }
+        if (restartAfter && active && mode == "camera") { restartAfter = false; startSegment() }
     }
 
     private fun moveToLocked(f: File) {
         if (!f.exists()) return
-        val dst = File(lockedDir, f.name)
+        val dir = File(f.parentFile?.parentFile ?: base(), "locked").apply { mkdirs() }
+        val dst = File(dir, f.name)
         if (!f.renameTo(dst)) try { f.copyTo(dst, true); f.delete() } catch (_: Exception) {}
     }
 
-    /** pętla nie większa niż limit – kasuj najstarsze */
+    /** pętla nie większa niż limit i min. 0,5 GB wolnego – kasuj najstarsze */
     private fun trim() {
         val limit = (prefs.loopGb.toDouble() * 1024 * 1024 * 1024).toLong()
-        val files = loopDir.listFiles { x -> x.name.endsWith(".mp4") && x != current }?.sortedBy { it.name } ?: return
+        val cur = current
+        val files = bases().flatMap { File(it, "loop").listFiles { x -> x.name.endsWith(".mp4") && x != cur }?.toList().orEmpty() }
+            .sortedBy { it.name }
         var total = files.sumOf { it.length() }
+        val stat = try { StatFs(base().path) } catch (_: Exception) { null }
+        var free = stat?.availableBytes ?: Long.MAX_VALUE
         for (x in files) {
-            if (total <= limit) break
-            total -= x.length()
-            x.delete()
+            if (total <= limit && free >= MIN_FREE) break
+            val n = x.length()
+            if (x.delete()) { total -= n; free += n }
+        }
+        if (free < MIN_FREE && active) onInfo("Mało miejsca na nagrania – zwolnij pamięć albo zmniejsz pętlę")
+    }
+
+    /** pliki do przeglądania: 1 = zablokowane, 0 = wszystkie (pętla + zablokowane) – z obu pamięci */
+    fun files(type: Int): List<File> {
+        val cur = current
+        val dirs = if (type == 1) listOf("locked") else listOf("locked", "loop")
+        return bases().flatMap { b -> dirs.flatMap { d -> File(b, d).listFiles { x -> x.name.endsWith(".mp4") && x != cur }?.toList().orEmpty() } }
+            .sortedByDescending { it.name }
+    }
+
+    fun isLocked(f: File) = f.parentFile?.name == "locked"
+
+    fun lockFile(f: File) { if (!isLocked(f)) moveToLocked(f) }
+
+    companion object {
+        private const val MIN_FREE = 500L * 1024 * 1024
+    }
+}
+
+/**
+ * Koder H.264 z wejściem Surface: klatki rysowane sprzętowym Canvasem, znaczniki czasu z chwili rysowania
+ * (zmienna liczba klatek na sekundę – film odtwarza się w czasie rzeczywistym). Wszystko na jednym wątku.
+ */
+class FrameEncoder(val file: File, srcW: Int, srcH: Int) {
+    private val w = (srcW.coerceAtMost(1920) / 16) * 16
+    private val h = (srcH.coerceAtMost(1088) / 16) * 16
+    private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+    private val surface: Surface
+    private val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private var track = -1
+    private var muxing = false
+    private val info = MediaCodec.BufferInfo()
+    private val dst = Rect(0, 0, w, h)
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var lastPts = -1L
+    var frames = 0
+        private set
+
+    init {
+        val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 7).coerceIn(1_500_000, 12_000_000))   // 720p ≈ 6,5 Mb/s
+            setInteger(MediaFormat.KEY_FRAME_RATE, 25)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        try {
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            surface = codec.createInputSurface()
+            codec.start()
+        } catch (e: Exception) {
+            try { codec.release() } catch (_: Exception) {}
+            try { muxer.release() } catch (_: Exception) {}
+            file.delete()
+            throw e
         }
     }
 
-    /** pliki do przeglądania: 1 = zablokowane, 0 = wszystkie (pętla + zablokowane) */
-    fun files(type: Int): List<File> {
-        val locked = lockedDir.listFiles { x -> x.name.endsWith(".mp4") }?.toList().orEmpty()
-        val all = if (type == 1) locked else locked + loopDir.listFiles { x -> x.name.endsWith(".mp4") && x != current }?.toList().orEmpty()
-        return all.sortedByDescending { it.name }
+    fun draw(bmp: Bitmap) {
+        val c = surface.lockHardwareCanvas()
+        try { c.drawBitmap(bmp, null, dst, paint) } finally { surface.unlockCanvasAndPost(c) }
+        frames++
+        drain(false)
     }
 
-    fun isLocked(f: File) = f.parentFile == lockedDir
+    fun finish() {
+        try {
+            codec.signalEndOfInputStream()
+            drain(true)
+        } finally {
+            try { codec.stop() } catch (_: Exception) {}
+            try { codec.release() } catch (_: Exception) {}
+            try { surface.release() } catch (_: Exception) {}
+            try { if (muxing) muxer.stop() } catch (_: Exception) {}
+            try { muxer.release() } catch (_: Exception) {}
+        }
+    }
 
-    fun lockFile(f: File) { if (!isLocked(f)) moveToLocked(f) }
+    private fun drain(end: Boolean) {
+        val t0 = System.currentTimeMillis()
+        while (true) {
+            val i = codec.dequeueOutputBuffer(info, if (end) 20_000L else 0L)
+            when {
+                i == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!end || System.currentTimeMillis() - t0 > 3000) return }
+                i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    if (!muxing) { track = muxer.addTrack(codec.outputFormat); muxer.start(); muxing = true }
+                }
+                i >= 0 -> {
+                    val buf = codec.getOutputBuffer(i)
+                    val cfg = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                    if (buf != null && !cfg && info.size > 0 && muxing && info.presentationTimeUs > lastPts) {
+                        buf.position(info.offset); buf.limit(info.offset + info.size)
+                        muxer.writeSampleData(track, buf, info)
+                        lastPts = info.presentationTimeUs
+                    }
+                    codec.releaseOutputBuffer(i, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                }
+            }
+        }
+    }
 }

@@ -68,14 +68,13 @@ class RecordingsActivity : AppCompatActivity() {
         Pipeline.init(applicationContext)
         setContentView(build())
         type = intent.getIntExtra("type", 1)
-        src = intent.getStringExtra("src") ?: if (Pipeline.fvCamera != null) "fv" else "phone"
+        src = intent.getStringExtra("src") ?: if (Pipeline.recordingsLocal) "phone" else "fv"
         selectSrc(src)
         selectTab(type)
         var name = intent.getStringExtra("name")
         // z CAR OS przychodzi sama nazwa pliku z telefonu – znajdź pełną ścieżkę
         if (src == "phone" && name != null && !name.startsWith("/")) {
-            val l = Pipeline.loop
-            name = listOfNotNull(l?.lockedDir, l?.loopDir).map { java.io.File(it, name!!) }.firstOrNull { it.exists() }?.absolutePath
+            name = Pipeline.loop?.find(name)?.absolutePath
         }
         if (name != null) play(name) else load()
         main.post(ticker)
@@ -112,7 +111,7 @@ class RecordingsActivity : AppCompatActivity() {
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         top.addView(GearButton(this, Icons.Kind.CLOSE).apply { setOnClickListener { finish() } }, LinearLayout.LayoutParams(px(52), px(52)))
         top.addView(text("Nagrania", 28f, Ui.TEXT, num = true).apply { setPadding(px(16), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-        for ((label, sv) in listOf("Kamerka FV" to "fv", "Telefon" to "phone")) {
+        for ((label, sv) in listOf("Karta w kamerce" to "fv", "Radio" to "phone")) {
             val tv = text(label, 16f, Ui.TEXT2).apply {
                 typeface = Ui.MEDIUM; gravity = Gravity.CENTER; setPadding(px(18), 0, px(18), 0)
                 setOnClickListener { selectSrc(sv); load() }
@@ -248,14 +247,18 @@ class RecordingsActivity : AppCompatActivity() {
     }
 
     private fun loadPhone() {
-        val l = Pipeline.loop ?: run { listInfo.text = "Nagrywanie z telefonu niedostępne."; return }
+        val l = Pipeline.loop ?: run { listInfo.text = "Nagrywanie w radiu niedostępne."; return }
         val files = l.files(type)
         val prefs = Pipeline.prefs
+        val fvOnCard = Pipeline.fvCamera != null && prefs.fvRecordTo == "camera"
+        val free = l.freeGb()
         listInfo.text = when {
-            files.isEmpty() && !prefs.phoneRecord -> "Nagrywanie z kamery telefonu jest wyłączone (⚙ → Nagrania)."
+            files.isEmpty() && fvOnCard -> "Kamerka FV nagrywa teraz na swoją kartę. Nagrywanie w radiu włączysz w ⚙ → Nagrania."
+            files.isEmpty() && Pipeline.fvCamera == null && !prefs.phoneRecord -> "Nagrywanie z kamery telefonu jest wyłączone (⚙ → Nagrania)."
             files.isEmpty() && type == 1 -> "Brak zablokowanych klipów. Zapisują się same przy ostrzeżeniu o kolizji i mocnym hamowaniu albo przyciskiem ●."
-            files.isEmpty() -> "Brak nagrań. ADAS nagrywa, gdy działa z kamerą telefonu."
-            else -> "${files.size} nagrań · " + "%.1f".format(files.sumOf { it.length() } / 1e9).replace('.', ',') + " GB · dotknij, żeby odtworzyć"
+            files.isEmpty() -> "Brak nagrań. ADAS nagrywa w radiu, gdy działa (⚙ → Nagrania)."
+            else -> "${files.size} nagrań · " + "%.1f".format(files.sumOf { it.length() } / 1e9).replace('.', ',') + " GB" +
+                (if (free >= 0f) " · wolne " + "%.1f".format(free).replace('.', ',') + " GB" else "") + " · dotknij, żeby odtworzyć"
         }
         for (f in files) listCol.addView(row(f.absolutePath), LinearLayout.LayoutParams(-1, px(64)).apply { bottomMargin = px(8) })
     }

@@ -73,6 +73,8 @@ class SettingsReceiver : BroadcastReceiver() {
         "nightMode" -> if (v in listOf("auto", "on", "off")) p.nightMode = v else {}
         "model" -> if (v in listOf("auto", "fast", "accurate")) p.model = v else {}
         "source" -> if (v in listOf("auto", "usb", "phone")) p.source = v else {}
+        "fvRecordTo" -> if (v in listOf("camera", "radio", "both")) { p.fvRecordTo = v; if (Pipeline.isInit) Pipeline.restartCamera(); Unit } else {}
+        "recStorage" -> if (v in listOf("internal", "sd")) { p.recStorage = v; if (Pipeline.isInit) Pipeline.restartCamera(); Unit } else {}
         else -> {}
     }
 
@@ -84,7 +86,7 @@ class SettingsReceiver : BroadcastReceiver() {
         const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
         val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign")
         val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb")
-        val KEYS_STR = listOf("nightMode", "model", "source")
+        val KEYS_STR = listOf("nightMode", "model", "source", "fvRecordTo", "recStorage")
 
         fun send(ctx: Context, p: Prefs) {
             val j = JSONObject()
@@ -98,6 +100,8 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("speedTol", p.speedTol.toDouble()).put("stopSign", p.stopSign)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())
                 .put("nightMode", p.nightMode).put("model", p.model).put("source", p.source)
+                .put("fvRecordTo", p.fvRecordTo).put("recStorage", p.recStorage)
+                .put("radioSd", (if (Pipeline.isInit) Pipeline.loop else null)?.sdAvailable() ?: (ctx.getExternalFilesDirs(null).count { it != null } > 1))
             try {
                 ctx.sendBroadcast(Intent(REPLY).setPackage(TripRecorder.CAROS).putExtra("json", j.toString()))
             } catch (_: Exception) {}
