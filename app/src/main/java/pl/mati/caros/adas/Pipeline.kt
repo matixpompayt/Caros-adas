@@ -371,6 +371,8 @@ object Pipeline {
 
     /** kamerka FV, gdy działa (nagrania, odtwarzanie) */
     val fvCamera: FvCamera? get() = fv?.takeIf { it.running }
+    /** ostatnie listy plików z karty kamerki (typ → nazwy), z ekranu nagrań */
+    val fvLists = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
     /** ekran nagrań: tu idą klatki odtwarzania zamiast do podglądu */
     @Volatile var playbackSink: ((android.graphics.Bitmap) -> Unit)? = null
     @Volatile var lastLockAt = 0L
@@ -420,10 +422,12 @@ object Pipeline {
                 j.put("normal", org.json.JSONArray(l.files(0).take(10).map { it.name }))
             }
             else if (c != null) {
+                // z kamerki nie pytamy w trakcie nagrywania (zawiesza ją) – lista z ostatniego przeglądania w ADAS
                 val st = c.state
                 j.put("sd", st?.hasSd == true).put("recording", st?.recording == true)
-                j.put("locked", org.json.JSONArray(c.files(1).sortedDescending().take(20)))
-                j.put("normal", org.json.JSONArray(c.files(0).sortedDescending().take(10)))
+                j.put("locked", org.json.JSONArray(fvLists[1].orEmpty().take(20)))
+                j.put("normal", org.json.JSONArray(fvLists[0].orEmpty().take(10)))
+                j.put("cached", true)
             }
             try { app.sendBroadcast(android.content.Intent(RECORDINGS_ACTION).setPackage(CAROS_PACKAGE).putExtra("json", j.toString())) } catch (_: Exception) {}
         }

@@ -58,7 +58,8 @@ class RecordingsActivity : AppCompatActivity() {
     private var photoTab: TextView? = null
     private var playing: String? = null
     private var paused = false
-    private var inPlayback = false
+    @Volatile private var inPlayback = false
+    @Volatile private var listBusy = false
     @Volatile private var cancelDownload = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,7 +115,7 @@ class RecordingsActivity : AppCompatActivity() {
         for ((label, sv) in listOf("Karta w kamerce" to "fv", "Radio" to "phone")) {
             val tv = text(label, 16f, Ui.TEXT2).apply {
                 typeface = Ui.MEDIUM; gravity = Gravity.CENTER; setPadding(px(18), 0, px(18), 0)
-                setOnClickListener { selectSrc(sv); load() }
+                setOnClickListener { if (sv == "phone") leavePlayback(); selectSrc(sv); load() }
             }
             srcTabs += tv to sv
             top.addView(tv, LinearLayout.LayoutParams(-2, px(44)).apply { leftMargin = px(8) })
@@ -230,18 +231,27 @@ class RecordingsActivity : AppCompatActivity() {
             return
         }
         if (cam.state?.hasSd == false) { listInfo.text = "W kamerce nie ma karty pamięci."; return }
-        listInfo.text = "Wczytuję…"
+        listInfo.text = if (inPlayback) "Wczytuję…" else "Przełączam kamerkę na przeglądanie (nagrywanie stoi, dopóki tu jesteś)…"
         val t = type
+        if (listBusy) return
+        listBusy = true
         thread(name = "fv-files") {
-            val files = try { cam.files(t).sortedDescending() } catch (_: Exception) { emptyList() }
+            // jak apka producenta: najpierw tryb odtwarzania (nagrywanie i podgląd stoją), dopiero potem lista
+            inPlayback = true          // nawet gdy się nie udało – przy wyjściu kamerka wraca do nagrywania
+            val ok = try { cam.enterPlayback() } catch (_: Exception) { false }
+            val files = if (!ok) null else try { cam.files(t)?.sortedDescending() } catch (_: Exception) { null }
+            listBusy = false
+            if (files != null) Pipeline.fvLists[t] = files
             main.post {
-                if (t != type) return@post
+                if (t != type || src != "fv") { if (src == "fv") load(); return@post }
                 listInfo.text = when {
+                    files == null && !ok -> "Kamerka nie przeszła w tryb przeglądania. Wyjdź i spróbuj ponownie."
+                    files == null -> "Nie udało się wczytać listy z kamerki. Spróbuj ponownie."
                     files.isEmpty() && t == 1 -> "Brak zablokowanych klipów. Zapisują się same przy ostrzeżeniu o kolizji i mocnym hamowaniu albo przyciskiem ●."
                     files.isEmpty() -> "Brak plików."
                     else -> "${files.size} " + when (t) { 3 -> "zdjęć"; else -> "nagrań" } + " · dotknij, żeby odtworzyć"
                 }
-                for (f in files) listCol.addView(row(f), LinearLayout.LayoutParams(-1, px(64)).apply { bottomMargin = px(8) })
+                for (f in files.orEmpty()) listCol.addView(row(f), LinearLayout.LayoutParams(-1, px(64)).apply { bottomMargin = px(8) })
             }
         }
     }

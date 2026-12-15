@@ -62,6 +62,8 @@ class FvCamera(
     private var recApplied = false
     /** true = pętla obrazu stoi (np. pobieranie pliku) */
     @Volatile private var hold = false
+    /** true = czytamy tylko nagłówek ze stanem, bez obrazu (komendy listy plików) */
+    @Volatile private var quiet = false
     @Volatile private var holding = false
     private val io = java.util.concurrent.locks.ReentrantLock()
     private var timeSynced = false
@@ -161,6 +163,7 @@ class FvCamera(
                     lastGood = now
                     msg = true
                 }
+                if (quiet) { Thread.sleep(40); continue }
                 if (type != TYPE_PREVIEW || len <= 16 || len > MAX_FRAME || seq == lastSeq) { Thread.sleep(8); continue }
                 val rlen = ((len + 511) / 512) * 512
                 if (!read(LBA_DATA, data, rlen)) { Thread.sleep(10); continue }
@@ -336,22 +339,35 @@ class FvCamera(
     fun setRecording(on: Boolean) = cmd(0x42, if (on) 21 else 22) != null
     fun snapshot() = cmd(0x42, 20, len = 0) != null
 
-    /** typ: 0 = nagrania, 1 = zablokowane, 3 = zdjęcia */
-    fun files(type: Int): List<String> {
-        val cnt = cmd(0xC2, 5, type, 0, 4)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: return emptyList()
-        if (cnt <= 0) return emptyList()
-        val out = ArrayList<String>()
-        var start = 0
-        while (start < cnt) {
-            val n = minOf(64, cnt - start)        // 64 nazw x 64 B = 4 KB na komendę
-            val raw = cmd(0xC2, 6, type, start, n * 64) ?: break
-            for (k in 0 until n) {
-                val name = String(raw, k * 64, 64, Charsets.US_ASCII).trim { it <= ' ' }
-                if (name.isNotEmpty()) out += name
+    /**
+     * Lista plików – typ: 0 = nagrania, 1 = zablokowane, 3 = zdjęcia.
+     * Tylko w trybie odtwarzania (jak apka producenta: najpierw [enterPlayback]) – w trakcie nagrywania
+     * kamerka potrafi się przy tym zawiesić. Na czas komend obraz stoi (czytamy tylko stan).
+     */
+    fun files(type: Int): List<String>? {
+        if (state?.playback != true || state?.recording == true) return null
+        quiet = true
+        try {
+            Thread.sleep(60)
+            val cnt = cmd(0xC2, 5, type, 0, 4)?.let { ByteBuffer.wrap(it).order(ByteOrder.LITTLE_ENDIAN).int } ?: return null
+            if (cnt <= 0) return emptyList()
+            if (cnt > MAX_FILES) return null              // śmieci w odpowiedzi – nie pytamy dalej
+            val out = ArrayList<String>()
+            var start = 0
+            while (start < cnt && running) {
+                val n = minOf(64, cnt - start)        // 64 nazw x 64 B = 4 KB na komendę (producent: do 512)
+                val raw = cmd(0xC2, 6, type, start, n * 64) ?: break
+                for (k in 0 until n) {
+                    val name = String(raw, k * 64, 64, Charsets.US_ASCII).trim { it <= ' ' || it == '\u0000' }
+                    if (name.isNotEmpty()) out += name
+                }
+                start += n
+                Thread.sleep(5)
             }
-            start += n
+            return out
+        } finally {
+            quiet = false
         }
-        return out
     }
 
     private fun name64(name: String): ByteArray = ByteArray(64).also { val b = name.toByteArray(); System.arraycopy(b, 0, it, 0, minOf(64, b.size)) }
@@ -436,6 +452,7 @@ class FvCamera(
         private const val TYPE_PREVIEW = 0xE9
         private const val MAX_FRAME = 0x96000
         private const val CHUNK = 0x10000
+        private const val MAX_FILES = 5000
         private const val TIMEOUT = 1000
         private const val ACTION_PERM = "pl.mati.caros.adas.FV_USB_PERMISSION"
 
