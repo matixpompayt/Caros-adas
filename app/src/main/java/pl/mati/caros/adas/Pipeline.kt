@@ -135,10 +135,10 @@ object Pipeline {
         // poprzednie uruchomienie padło – co robiło i dlaczego
         val crumb = CrashLog.takeCrumb()
         val report = CrashLog.takeReport()
-        if (crumb == CrashLog.REC && prefs.fvRecordTo != "camera") prefs.fvRecordTo = "camera"
+        if (crumb == CrashLog.REC) prefs.phoneRecord = false
         if (crumb != null || report != null) {
             startupReport = buildString {
-                if (crumb == CrashLog.REC) append("ADAS padł przy nagrywaniu obrazu z kamerki do radia. Wyłączyłem to – kamerka nagrywa znowu na swoją kartę.\n\n")
+                if (crumb == CrashLog.REC) append("ADAS padł przy nagrywaniu obrazu do radia. Wyłączyłem nagrywanie (⚙ → Nagrania).\n\n")
                 else if (crumb != null) append("ADAS padł w trakcie: $crumb\n\n")
                 if (report != null) append(report)
             }.trim()
@@ -357,7 +357,7 @@ object Pipeline {
         setStatus("Kamera USB (FV)…")
         val c = FvCamera(app,
             sink = { data, w, h -> onFvFrame(data, w, h) },
-            show = { b -> playbackSink?.invoke(b) ?: viewer?.onVideoFrame(b) },
+            show = { b -> viewer?.onVideoFrame(b) },
             onState = { s -> setStatus(s.ifEmpty { detector?.error ?: "" }) },
             onLost = {
                 main.post {
@@ -369,102 +369,54 @@ object Pipeline {
                 }
             })
         fv = c
-        c.camRecord = prefs.fvRecordTo != "radio"
-        if (prefs.fvRecordTo != "camera") {
+        if (prefs.phoneRecord) {
             loop?.attachFrames()
             c.onJpeg = { d, off, len -> loop?.frameJpeg(d, off, len) }
         }
         return c.start()
     }
 
-    /** zmiana „Kamerka FV nagrywa na” – na żywo, bez ponownego łączenia z kamerką */
-    fun applyRecordTarget() {
+    /** nagrywanie wł./wył. – kamerka FV na żywo (bez ponownego łączenia), kamera telefonu – restart */
+    fun applyRecording() {
         if (!inited) return
         main.post {
-            val c = fv ?: return@post
-            val to = prefs.fvRecordTo
-            c.camRecord = to != "radio"
-            if (to == "camera") { c.onJpeg = null; loop?.detach() }
+            val c = fv
+            if (c == null) { restartCamera(); return@post }
+            if (!prefs.phoneRecord) { c.onJpeg = null; loop?.detach() }
             else if (c.onJpeg == null) { loop?.attachFrames(); c.onJpeg = { d, off, len -> loop?.frameJpeg(d, off, len) } }
-            kotlin.concurrent.thread(name = "fv-rec-mode") {
-                val st = c.state
-                if (st != null && st.hasSd && !st.playback && st.recording != c.camRecord) c.setRecording(c.camRecord)
-            }
         }
     }
 
-    /** zmiana pamięci w radiu – następny plik już w nowym miejscu */
-    fun applyStorage() {
-        if (!inited) return
-        loop?.newSegment()
-    }
-
-    /** nagrania kamerki FV idą (też) do radia */
-    private val fvToRadio get() = fv != null && prefs.fvRecordTo != "camera"
-    /** lista nagrań z radia zamiast karty kamerki */
-    val recordingsLocal get() = fvCamera == null || prefs.fvRecordTo == "radio"
-
-    // ------------------------------------------------------------ nagrania (karta w kamerce FV)
-
-    /** kamerka FV, gdy działa (nagrania, odtwarzanie) */
+    /** kamerka FV, gdy działa */
     val fvCamera: FvCamera? get() = fv?.takeIf { it.running }
-    /** ostatnie listy plików z karty kamerki (typ → nazwy), z ekranu nagrań */
-    val fvLists = java.util.concurrent.ConcurrentHashMap<Int, List<String>>()
-    /** ekran nagrań: tu idą klatki odtwarzania zamiast do podglądu */
-    @Volatile var playbackSink: ((android.graphics.Bitmap) -> Unit)? = null
     @Volatile var lastLockAt = 0L
         private set
     private var lastLockTry = 0L
 
-    /** Zablokuj bieżący klip na karcie kamerki. [reason] do komunikatu. */
+    /** Zablokuj bieżący (i poprzedni) plik pętli w radiu. [reason] do komunikatu. */
     fun lockClip(reason: String) {
         val now = SystemClock.elapsedRealtime()
-        val c = fvCamera
-        val radio = fvToRadio
-        if (c == null || prefs.fvRecordTo == "radio") {
-            // nagrywanie w pętli w pamięci radia / telefonu
-            val l = loop
-            if (l == null || !l.active) { setNotice(if (c != null) "Nagrywanie w radiu nie działa" else "Nagrywanie nie działa – włącz je w ustawieniach (kamera telefonu) albo podłącz kamerkę FV"); return }
-            if (now - lastLockTry < 15_000) return
-            lastLockTry = now
-            l.lock()
-            lastLockAt = System.currentTimeMillis()
-            setNotice("Klip zapisany ($reason)")
-            broadcast(lastFrame, force = true)
-            return
-        }
+        val l = loop
+        if (l == null || !l.active) { setNotice("Nagrywanie nie działa – włącz je w ustawieniach (⚙ → Nagrania)"); return }
         if (now - lastLockTry < 15_000) return          // jeden klip na zdarzenie
         lastLockTry = now
-        if (radio) loop?.lock()
-        kotlin.concurrent.thread(name = "fv-lock") {
-            val ok = c.lockClip() || (radio && loop?.active == true)
-            if (ok) lastLockAt = System.currentTimeMillis()
-            setNotice(if (ok) "Klip zapisany ($reason)" else "Nie udało się zablokować klipu")
-            broadcast(lastFrame, force = true)
-        }
+        l.lock()
+        lastLockAt = System.currentTimeMillis()
+        setNotice("Klip zapisany ($reason)")
+        broadcast(lastFrame, force = true)
     }
 
     private fun setNotice(s: String) { main.post { viewer?.onNotice(s) } }
 
-    /** lista nagrań do CAR OS: broadcast pl.mati.caros.adas.RECORDINGS (json) */
+    /** lista nagrań do CAR OS: broadcast pl.mati.caros.adas.RECORDINGS (json) – pliki w radiu */
     fun sendRecordings() {
-        val c = fvCamera
         val l = loop
-        kotlin.concurrent.thread(name = "fv-list") {
-            val local = l != null && (if (c != null) prefs.fvRecordTo == "radio" else active == "phone")
-            val j = org.json.JSONObject().put("available", c != null || local).put("source", if (c != null && !local) "fv" else "phone")
-            if (local && l != null) {
+        kotlin.concurrent.thread(name = "rec-list") {
+            val j = org.json.JSONObject().put("available", l != null).put("source", "phone")
+            if (l != null) {
                 j.put("sd", true).put("recording", l.active)
                 j.put("locked", org.json.JSONArray(l.files(1).take(20).map { it.name }))
                 j.put("normal", org.json.JSONArray(l.files(0).take(10).map { it.name }))
-            }
-            else if (c != null) {
-                // z kamerki nie pytamy w trakcie nagrywania (zawiesza ją) – lista z ostatniego przeglądania w ADAS
-                val st = c.state
-                j.put("sd", st?.hasSd == true).put("recording", st?.recording == true)
-                j.put("locked", org.json.JSONArray(fvLists[1].orEmpty().take(20)))
-                j.put("normal", org.json.JSONArray(fvLists[0].orEmpty().take(10)))
-                j.put("cached", true)
             }
             try { app.sendBroadcast(android.content.Intent(RECORDINGS_ACTION).setPackage(CAROS_PACKAGE).putExtra("json", j.toString())) } catch (_: Exception) {}
         }
@@ -731,8 +683,8 @@ object Pipeline {
             .putExtra("test", active == "video")
             .putExtra("night", night)
             .putExtra("limit", f?.limit ?: 0)
-            .putExtra("camRec", fv?.state?.recording == true || loop?.active == true)
-            .putExtra("camSd", fv?.state?.hasSd == true)
+            .putExtra("camRec", loop?.active == true)
+            .putExtra("camSd", true)
             .putExtra("lockedAt", lastLockAt)
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }

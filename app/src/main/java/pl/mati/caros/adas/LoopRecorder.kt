@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  *  - kamera telefonu: CameraX VideoCapture ([attach]),
  *  - kamerka FV: klatki JPEG z podglądu kodowane sprzętowo do MP4 ([attachFrames] + [frameJpeg]).
  * Pliki po [Prefs.segmentMin] min w  Android/data/…/files/Movies/CarOS ADAS/loop  w pamięci wewnętrznej
- * albo na karcie SD w radiu ([Prefs.recStorage]); najstarsze kasowane, gdy pętla przekroczy [Prefs.loopGb] GB
+ * (pamięć wewnętrzna, bez kart SD); najstarsze kasowane, gdy pętla przekroczy [Prefs.loopGb] GB
  * albo zaczyna brakować miejsca; blokada: bieżący i poprzedni plik idą do …/locked.
  */
 class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private val onInfo: (String) -> Unit) {
@@ -59,19 +59,16 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
             .filter { Environment.getExternalStorageState(it) == Environment.MEDIA_MOUNTED }
     } catch (_: Exception) { emptyList() }
 
-    /** czy w radiu jest karta SD (druga pamięć) */
-    fun sdAvailable() = volumes().size > 1
-
     /** wolne miejsce w wybranej pamięci [GB] */
     fun freeGb(): Float = try { StatFs(base().path).availableBytes / 1e9f } catch (_: Exception) { -1f }
 
     private fun base(): File {
         val v = volumes()
-        val root = if (prefs.recStorage == "sd" && v.size > 1) v[1] else v.firstOrNull() ?: ctx.filesDir
+        val root = v.firstOrNull() ?: ctx.filesDir
         return File(root, "CarOS ADAS")
     }
 
-    private fun bases(): List<File> = (volumes().ifEmpty { listOf(ctx.filesDir) }).map { File(it, "CarOS ADAS") }
+    private fun bases(): List<File> = listOf(base())
 
     val loopDir: File get() = File(base(), "loop").apply { mkdirs() }
     val lockedDir: File get() = File(base(), "locked").apply { mkdirs() }

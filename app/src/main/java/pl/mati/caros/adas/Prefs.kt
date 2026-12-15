@@ -56,15 +56,6 @@ class Prefs(ctx: Context) {
     var loopGb by f("loopGb", 4f)
     var goReminder by b("goReminder", true)
 
-    /** kamerka FV nagrywa na: "camera" (swoją kartę), "radio" (pamięć radia), "both" */
-    var fvRecordTo: String
-        get() = sp.getString("fvRecordTo", "camera") ?: "camera"
-        set(v) { sp.edit().putString("fvRecordTo", v).apply() }
-    /** nagrania w radiu / telefonie: "internal" (pamięć wewnętrzna) albo "sd" (karta SD w radiu) */
-    var recStorage: String
-        get() = sp.getString("recStorage", "internal") ?: "internal"
-        set(v) { sp.edit().putString("recStorage", v).apply() }
-
     /** tryb nocny: "auto" (z jasności obrazu), "on", "off" */
     var nightMode: String
         get() = sp.getString("nightMode", "auto") ?: "auto"

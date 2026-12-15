@@ -105,13 +105,8 @@ class SettingsPanel(
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
             toggle(it, "Znak STOP", p::stopSign)
         }
-        section("Nagrania", "Kamerka FV nagrywa na swoją kartę, do radia albo w oba miejsca. W radiu ADAS nagrywa w pętli – najstarsze pliki kasują się same. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
-            label(it, "Kamerka FV nagrywa na")
-            choice(it, listOf("camera" to "Kartę w kamerce", "radio" to "Radio", "both" to "Oba"), { p.fvRecordTo }, { v -> p.fvRecordTo = v; Pipeline.applyRecordTarget() })
-            label(it, "Zapis w radiu")
-            val sd = Pipeline.loop?.sdAvailable() == true
-            choice(it, listOf("internal" to "Pamięć wewnętrzna", "sd" to if (sd) "Karta SD w radiu" else "Karta SD (brak)"), { p.recStorage }, { v -> p.recStorage = v; Pipeline.applyStorage() })
-            toggle(it, "Nagrywaj z kamery telefonu", p::phoneRecord) { Pipeline.restartCamera() }
+        section("Nagrania", "ADAS nagrywa obraz z kamery w pętli do pamięci radia – najstarsze pliki kasują się same. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
+            toggle(it, "Nagrywaj w pętli do pamięci radia", p::phoneRecord) { Pipeline.applyRecording() }
             slider(it, "Długość pliku", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }
             slider(it, "Miejsce na pętlę w radiu", p::loopGb, 1f, 32f, 1f) { v -> "${v.roundToInt()} GB" }
             toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)
