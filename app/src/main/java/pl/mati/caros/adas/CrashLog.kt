@@ -64,6 +64,29 @@ object CrashLog {
         return try { f.readText() } catch (_: Exception) { null } finally { f.delete() }
     }
 
+    /**
+     * Systemowy log wywałek (bufor „crash” logcata – widać w nim też błędy natywne, np. z USB / kodera).
+     * [onlyNew] = tylko wpisy od ostatniego sprawdzenia. Uruchamiać poza wątkiem głównym.
+     */
+    fun systemCrashes(onlyNew: Boolean): String? {
+        if (!installed) return null
+        val lines = try {
+            val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-b", "crash", "-v", "time", "-t", "400"))
+            val out = p.inputStream.bufferedReader().readLines()
+            try { p.destroy() } catch (_: Exception) {}
+            out.filter { it.isNotBlank() && !it.startsWith("-----") }
+        } catch (_: Exception) { return null }
+        if (lines.isEmpty()) return null
+        val last = sp().getString("lastCrashLine", null)
+        val fresh = if (onlyNew && last != null) {
+            val i = lines.lastIndexOf(last)
+            if (i >= 0) lines.drop(i + 1) else lines
+        } else lines
+        if (onlyNew) sp().edit().putString("lastCrashLine", lines.last()).apply()
+        if (fresh.isEmpty()) return null
+        return fresh.takeLast(150).joinToString("\n")
+    }
+
     const val REC = "nagrywanie w radiu (koder wideo)"
     const val USB_OPEN = "łączenie z kamerką FV (USB)"
     private const val KEY = "crumb"

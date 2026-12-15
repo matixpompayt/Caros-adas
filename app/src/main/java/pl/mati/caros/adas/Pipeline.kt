@@ -113,6 +113,17 @@ object Pipeline {
     @Volatile private var frameH = FRAME_H
     @Volatile var running = false
         private set
+    /** ile ekranów ADAS jest widocznych (podgląd + nagrania) – przy 0 ADAS uruchomiony samodzielnie się zatrzymuje */
+    private var screens = 0
+
+    fun screenStarted() { screens++ }
+
+    /** ekran zniknął; gdy żaden ekran ADAS nie jest widoczny, a nie uruchomił go CAR OS – stop */
+    fun screenStopped(ctx: Context) {
+        screens = maxOf(0, screens - 1)
+        if (screens == 0 && running && !AdasService.keepAlive) AdasService.stop(ctx)
+    }
+
     /** opis wywałki z poprzedniego uruchomienia (pokazywany raz w MainActivity) */
     @Volatile var startupReport: String? = null
 

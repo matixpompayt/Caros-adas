@@ -65,6 +65,17 @@ class RecordingsActivity : AppCompatActivity() {
         main.post(ticker)
     }
 
+    // ADAS pracuje dalej, gdy oglądasz nagrania (podgląd jest pod spodem) – zatrzymuje się dopiero, gdy żaden ekran ADAS nie jest widoczny
+    override fun onStart() {
+        super.onStart()
+        Pipeline.screenStarted()
+    }
+
+    override fun onStop() {
+        Pipeline.screenStopped(this)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         super.onDestroy()

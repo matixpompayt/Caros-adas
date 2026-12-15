@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
             onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
             onOpenRecordings = { startActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) }
+            onShowLog = { showSystemLog() }
             onAutoCalib = {
                 if (Pipeline.calibRunning) Pipeline.cancelAutoCalib() else { Pipeline.startAutoCalib(); togglePanel() }
             }
@@ -259,9 +260,21 @@ class MainActivity : AppCompatActivity() {
         UpdateManager.addListener(updateListener)
         if (prefs.autoUpdate) UpdateManager.check(silent = true)
         hideSystemBars()
-        Pipeline.startupReport?.let { r ->
-            Pipeline.startupReport = null
-            showCrashReport(r)
+        val report = Pipeline.startupReport
+        Pipeline.startupReport = null
+        // nowe wpisy w systemowym logu wywałek (też natywne – tych nie łapie CrashLog)
+        kotlin.concurrent.thread(name = "crash-log") {
+            val sys = CrashLog.systemCrashes(onlyNew = true)
+            val all = listOfNotNull(report, sys?.let { "Log systemu:\n$it" }).joinToString("\n\n")
+            if (all.isNotBlank()) runOnUiThread { if (!isFinishing) showCrashReport(all) }
+        }
+    }
+
+    /** cały systemowy log wywałek – z ustawień */
+    private fun showSystemLog() {
+        kotlin.concurrent.thread(name = "crash-log") {
+            val sys = CrashLog.systemCrashes(onlyNew = false) ?: "Brak wpisów – ADAS się nie wywalał (albo radio było restartowane)."
+            runOnUiThread { if (!isFinishing) showCrashReport(sys) }
         }
     }
 
@@ -272,7 +285,7 @@ class MainActivity : AppCompatActivity() {
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f); setPadding(40, 20, 40, 20)
         }
         android.app.AlertDialog.Builder(this)
-            .setTitle("ADAS się wcześniej wyłączył")
+            .setTitle("Błędy ADAS")
             .setView(android.widget.ScrollView(this).apply { addView(tv) })
             .setPositiveButton("Kopiuj") { _, _ ->
                 val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -297,6 +310,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        Pipeline.screenStarted()
         ContextCompat.registerReceiver(this, themeReceiver, IntentFilter(THEME_ACTION), ContextCompat.RECEIVER_EXPORTED)
         Pipeline.attachViewer(viewer, previewView)
         if (surface.holder.surface?.isValid == true) Pipeline.setUsbSurface(surface.holder.surface)
@@ -307,8 +321,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         try { unregisterReceiver(themeReceiver) } catch (_: Exception) {}
         Pipeline.detachViewer(viewer)
-        // otwarty samodzielnie – bez ekranu nie pracuje; uruchomiony przez CAR OS – zostaje w tle
-        if (!AdasService.keepAlive) AdasService.stop(this)
+        // otwarty samodzielnie – bez ekranu nie pracuje (ekran nagrań też się liczy); uruchomiony przez CAR OS – zostaje w tle
+        Pipeline.screenStopped(this)
         super.onStop()
     }
 

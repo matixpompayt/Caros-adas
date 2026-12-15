@@ -38,6 +38,7 @@ class SettingsPanel(
     var onAutoCalib: () -> Unit = {}
     var onModelChange: () -> Unit = {}
     var onOpenRecordings: () -> Unit = {}
+    var onShowLog: () -> Unit = {}
     private val calibStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); visibility = View.GONE }
     private val calibBtn = button(ctx, primary = false)
     private val detInfo = TextView(ctx).apply { setTextColor(Ui.DIM); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }
@@ -140,6 +141,9 @@ class SettingsPanel(
             row.addView(updSecond, LinearLayout.LayoutParams(-2, px(48)).apply { leftMargin = px(10) })
             card.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(10) })
             toggle(card, "Sprawdzaj automatycznie", p::autoUpdate)
+            card.addView(button(context, primary = false).apply {
+                text = "Log błędów…"; setOnClickListener { onShowLog() }
+            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(10) })
         }
         UpdateManager.addListener(updListener)
         applyAccent()
