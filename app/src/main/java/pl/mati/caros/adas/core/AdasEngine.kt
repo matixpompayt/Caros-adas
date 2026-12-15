@@ -13,6 +13,11 @@ enum class Alert(val text: String, val priority: Int) {
     SPEEDING("Za szybko", 45),
     GREEN_LIGHT("Zielone – ruszaj", 35),
     LEAD_MOVED("Auto przed tobą ruszyło", 30),
+    CURVE_LEFT("Zakręt w lewo – zwolnij", 42),
+    CURVE_RIGHT("Zakręt w prawo – zwolnij", 42),
+    ISLAND("Wysepka", 38),
+    CROSSWALK("Przejście dla pieszych", 37),
+    ROUNDABOUT("Rondo", 36),
 }
 
 data class AdasConfig(
@@ -37,6 +42,13 @@ data class AdasConfig(
     val speeding: Boolean = true,
     val speedTol: Int = 10,
     val stopSign: Boolean = true,
+    /** zakręty: ostrzeżenie, gdy jedziesz szybciej niż zalecana prędkość + [curveTol] */
+    val curves: Boolean = true,
+    val curveTol: Int = 10,
+    /** wysepki (kreskowanie, C-9/C-10) i ronda (C-12) */
+    val islands: Boolean = true,
+    /** przejścia dla pieszych (zebra, D-6) */
+    val crosswalks: Boolean = true,
     val carHalfWidth: Float = 0.9f, // Touran ~1.79 m
 )
 
@@ -50,6 +62,9 @@ class AdasState(
     val fired: Set<Alert>,      // co ma zabrzmieć w tej klatce (z uwzględnieniem cooldownu)
     val leftGapM: Float?,       // odległość lewego boku auta od lewej linii
     val rightGapM: Float?,
+    val curve: Curve? = null,           // zakręt przed nami / na którym jesteśmy
+    val marks: List<RoadMark> = emptyList(),   // zebra, kreskowanie
+    val sign: BlueHit? = null,          // niebieski znak (wysepka, rondo, przejście)
 )
 
 class AdasEngine {
@@ -76,6 +91,7 @@ class AdasEngine {
     private var stopGoArmed = true
 
     private var movedAt = -1L
+    private var curveSince = -1L
     private var reminded = false
 
     // auta z sąsiednich pasów (wjeżdżanie)
@@ -106,6 +122,9 @@ class AdasEngine {
         cam: Cam,
         cfg: AdasConfig,
         limit: Int? = null,
+        curve: Curve? = null,
+        marks: List<RoadMark> = emptyList(),
+        sign: BlueHit? = null,
     ): AdasState {
         val v = speedKmh?.div(3.6f) // m/s
         val wanted = HashSet<Alert>()
@@ -185,6 +204,23 @@ class AdasEngine {
             }
         }
 
+        // ---------- zakręty: za szybko na łuk (jedno ostrzeżenie na zakręt) ----------
+        if (cfg.curves && curve != null && speedKmh != null && curve.radiusM < CURVE_WARN_R && speedKmh > curve.adviseKmh + cfg.curveTol) {
+            if (curveSince < 0) curveSince = tMs
+            if (tMs - curveSince > 500) wanted += if (curve.dir < 0) Alert.CURVE_LEFT else Alert.CURVE_RIGHT
+        } else curveSince = -1L
+
+        // ---------- wysepki, ronda, przejścia ----------
+        val moving = v == null || v > 2.8f
+        if (moving && cfg.islands) {
+            val hatchAhead = marks.any { it.type == MarkType.HATCH && it.z < 22f && kotlin.math.abs(it.x) < 2.2f }
+            if (hatchAhead || sign?.sign == BlueSign.KEEP_RIGHT || sign?.sign == BlueSign.KEEP_LEFT) wanted += Alert.ISLAND
+            if (sign?.sign == BlueSign.ROUNDABOUT) wanted += Alert.ROUNDABOUT
+        }
+        if (moving && cfg.crosswalks && (speedKmh == null || speedKmh > 20f)) {
+            if (marks.any { it.type == MarkType.CROSSWALK } || sign?.sign == BlueSign.CROSSING) wanted += Alert.CROSSWALK
+        }
+
         // ---------- stop & go ----------
         if (cfg.stopGo && speedKmh != null) stopAndGo(tMs, speedKmh, lead, cfg)?.let { wanted += it }
 
@@ -202,7 +238,7 @@ class AdasEngine {
         }
         // zdarzenia jednorazowe (ruszył, zielone) – na ekranie jeszcze przez chwilę
         for (a in HOLD) lastFired[a]?.let { if (tMs - it < cfg.holdMs) active += a }
-        return AdasState(lead, people, light, active, fired, lGap, rGap)
+        return AdasState(lead, people, light, active, fired, lGap, rGap, curve, marks, sign)
     }
 
     /**
@@ -393,6 +429,10 @@ class AdasEngine {
         Alert.GREEN_LIGHT -> 5000L
         Alert.SPEEDING -> 60_000L
         Alert.STOP_SIGN -> 20_000L
+        Alert.CURVE_LEFT, Alert.CURVE_RIGHT -> 15_000L
+        Alert.ISLAND -> 20_000L
+        Alert.ROUNDABOUT -> 30_000L
+        Alert.CROSSWALK -> 15_000L
     }
 
     companion object {
@@ -402,6 +442,8 @@ class AdasEngine {
         const val HIST_MS = 700L
         const val LDW_MARGIN = 0.12f
         const val LC_RATE = 0.45f
-        private val HOLD = listOf(Alert.LEAD_MOVED, Alert.GREEN_LIGHT)
+        /** ostrzegamy przed łukiem ciaśniejszym niż (m) */
+        const val CURVE_WARN_R = 300f
+        private val HOLD = listOf(Alert.LEAD_MOVED, Alert.GREEN_LIGHT, Alert.ISLAND, Alert.ROUNDABOUT, Alert.CROSSWALK)
     }
 }

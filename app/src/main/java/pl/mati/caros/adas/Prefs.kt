@@ -46,6 +46,10 @@ class Prefs(ctx: Context) {
     var speeding by b("speeding", true)
     var speedTol by f("speedTol", 10f)
     var stopSign by b("stopSign", true)
+    var curves by b("curves", true)
+    var curveTol by f("curveTol", 10f)
+    var islands by b("islands", true)
+    var crosswalks by b("crosswalks", true)
     /** blokuj klip na karcie kamerki przy ostrzeżeniu o kolizji / wjeżdżaniu */
     var lockOnCollision by b("lockOnCollision", true)
     /** blokuj klip przy mocnym hamowaniu / uderzeniu */
@@ -85,5 +89,6 @@ class Prefs(ctx: Context) {
         headway = headway, pedestrians = pedestrians, stopGo = stopGo, greenLight = greenLight, smartLaneChange = smartLaneChange,
         cutIn = cutIn, goReminder = goReminder,
         speeding = speeding && signs, speedTol = speedTol.toInt(), stopSign = stopSign,
+        curves = curves, curveTol = curveTol.toInt(), islands = islands, crosswalks = crosswalks,
     )
 }

@@ -106,6 +106,12 @@ class SettingsPanel(
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
             toggle(it, "Znak STOP", p::stopSign)
         }
+        section("Droga", "Zakręty z kształtu linii pasa (promień i bezpieczna prędkość), wysepki (kreskowanie i znak C-9/C-10), ronda (C-12) i przejścia dla pieszych (zebra i znak D-6). Niebieskie znaki kamera rozpoznaje dopiero z bliska.") {
+            toggle(it, "Zakręty – ostrzegaj, gdy za szybko", p::curves)
+            slider(it, "Tolerancja na zakręcie", p::curveTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
+            toggle(it, "Wysepki i ronda", p::islands)
+            toggle(it, "Przejścia dla pieszych", p::crosswalks)
+        }
         section("Nagrania", "ADAS nagrywa obraz z kamery w pętli do pamięci radia – najstarsze pliki kasują się same. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
             toggle(it, "Nagrywaj w pętli do pamięci radia", p::phoneRecord) { Pipeline.applyRecording() }
             slider(it, "Długość pliku", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }

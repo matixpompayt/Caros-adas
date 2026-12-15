@@ -39,7 +39,8 @@ class AlertPlayer(ctx: Context) {
                 }
                 Alert.HEADWAY -> tone?.startTone(ToneGenerator.TONE_PROP_ACK, 250)
                 Alert.LEAD_MOVED, Alert.GREEN_LIGHT -> tone?.startTone(ToneGenerator.TONE_PROP_PROMPT, 400)
-                Alert.SPEEDING, Alert.STOP_SIGN -> tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+                Alert.SPEEDING, Alert.STOP_SIGN, Alert.CURVE_LEFT, Alert.CURVE_RIGHT -> tone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 300)
+                Alert.ISLAND, Alert.ROUNDABOUT, Alert.CROSSWALK -> tone?.startTone(ToneGenerator.TONE_PROP_ACK, 180)
             }
             if (voice && ttsReady) {
                 val text = when (a) {
@@ -52,6 +53,11 @@ class AlertPlayer(ctx: Context) {
                     Alert.GREEN_LIGHT -> "Zielone"
                     Alert.SPEEDING -> "Za szybko"
                     Alert.STOP_SIGN -> "Znak stop"
+                    Alert.CURVE_LEFT -> "Zakręt w lewo, zwolnij"
+                    Alert.CURVE_RIGHT -> "Zakręt w prawo, zwolnij"
+                    Alert.ISLAND -> "Uwaga, wysepka"
+                    Alert.ROUNDABOUT -> "Rondo"
+                    Alert.CROSSWALK -> "Przejście dla pieszych"
                 }
                 if (text != null) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas") }, 450)
             }

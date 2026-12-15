@@ -8,6 +8,9 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.os.SystemClock
 import android.view.View
+import pl.mati.caros.adas.core.BlueSign
+import pl.mati.caros.adas.core.Curve
+import pl.mati.caros.adas.core.MarkType
 import pl.mati.caros.adas.core.AdasState
 import pl.mati.caros.adas.core.Alert
 import pl.mati.caros.adas.core.Cam
@@ -81,6 +84,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         }
         limitNow = f?.limit
         f?.limit?.let { drawLimit(c, it, f.speedKmh) }
+        f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null) }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
     }
@@ -114,6 +118,29 @@ class OverlayView(ctx: Context) : View(ctx) {
                 val q = cam.toImage(p.x, p.y)
                 c.drawCircle((ox + q.x * sx), (oy + q.y * sy), 2.5f * dp, fill)
             }
+        }
+
+        // oznakowanie na jezdni (zebra, kreskowanie) – obrys na ziemi
+        for (m in st.marks) {
+            val len = if (m.type == MarkType.CROSSWALK) 4f else 6f
+            val x0 = m.x - m.width / 2f; val x1 = m.x + m.width / 2f
+            val z0 = maxOf(m.z, 3f); val z1 = m.z + len
+            path.reset()
+            val pts = listOf(cam.toImage(x0, z0), cam.toImage(x1, z0), cam.toImage(x1, z1), cam.toImage(x0, z1))
+            pts.forEachIndexed { i, p -> if (i == 0) path.moveTo(ox + p.x * sx, oy + p.y * sy) else path.lineTo(ox + p.x * sx, oy + p.y * sy) }
+            path.close()
+            val col = if (m.type == MarkType.CROSSWALK) Ui.TEXT else Ui.AMBER
+            fill.color = Ui.alpha(col, 0.18f); c.drawPath(path, fill)
+            stroke.color = col; stroke.strokeWidth = 2.5f * dp; c.drawPath(path, stroke)
+            val lp = cam.toImage(m.x, z1)
+            pill(c, if (m.type == MarkType.CROSSWALK) "Przejście · ${m.z.roundToInt()} m" else "Powierzchnia wyłączona",
+                ox + lp.x * sx, oy + lp.y * sy - 34 * dp, col, 13f, centered = true)
+        }
+        // niebieski znak
+        st.sign?.let { s ->
+            rect.set(ox + s.left * sx, oy + s.top * sy, ox + s.right * sx, oy + s.bottom * sy)
+            brackets(c, rect, Ui.accent, 3f * dp)
+            pill(c, s.sign.label, rect.centerX(), rect.bottom + 8 * dp, Ui.TEXT, 13f, centered = true, accentDot = Ui.accent)
         }
 
         val lead = st.lead
@@ -258,7 +285,8 @@ class OverlayView(ctx: Context) : View(ctx) {
     private fun drawAlert(c: Canvas, st: AdasState) {
         val a = st.active.maxByOrNull { it.priority } ?: return
         val danger = a == Alert.FCW || a == Alert.PEDESTRIAN || a == Alert.CUT_IN
-        val amber = a == Alert.LDW_LEFT || a == Alert.LDW_RIGHT || a == Alert.HEADWAY || a == Alert.SPEEDING || a == Alert.STOP_SIGN
+        val amber = a == Alert.LDW_LEFT || a == Alert.LDW_RIGHT || a == Alert.HEADWAY || a == Alert.SPEEDING || a == Alert.STOP_SIGN ||
+            a == Alert.CURVE_LEFT || a == Alert.CURVE_RIGHT
         val pulse = if (danger) (0.5f + 0.5f * sin(SystemClock.uptimeMillis() * PI / 420.0).toFloat()) else 1f
         val fg = when { danger -> android.graphics.Color.WHITE; amber -> Ui.AMBER_FG; else -> Ui.TEXT }
         val kind = when (a) {
@@ -268,6 +296,11 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.HEADWAY -> Icons.Kind.GAP
             Alert.LEAD_MOVED -> Icons.Kind.GO
             Alert.GREEN_LIGHT -> Icons.Kind.LIGHT
+            Alert.CURVE_LEFT -> Icons.Kind.CURVE_L
+            Alert.CURVE_RIGHT -> Icons.Kind.CURVE_R
+            Alert.ISLAND -> Icons.Kind.ISLAND
+            Alert.ROUNDABOUT -> Icons.Kind.ROUNDABOUT
+            Alert.CROSSWALK -> Icons.Kind.CROSSWALK
         }
         val title = when (a) {
             Alert.FCW -> "Uwaga – kolizja!"
@@ -279,6 +312,11 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.HEADWAY -> "Za blisko"
             Alert.LEAD_MOVED -> "Auto przed tobą ruszyło"
             Alert.GREEN_LIGHT -> "Zielone światło"
+            Alert.CURVE_LEFT -> "Zakręt w lewo"
+            Alert.CURVE_RIGHT -> "Zakręt w prawo"
+            Alert.ISLAND -> when (st.sign?.sign) { BlueSign.KEEP_LEFT -> "Wysepka – omiń z lewej"; BlueSign.KEEP_RIGHT -> "Wysepka – omiń z prawej"; else -> "Wysepka przed tobą" }
+            Alert.ROUNDABOUT -> "Rondo"
+            Alert.CROSSWALK -> "Przejście dla pieszych"
         }
         val value = when (a) {
             Alert.FCW -> "Hamuj" + (st.lead?.let { " · ${it.distM.roundToInt()} m" } ?: "")
@@ -289,6 +327,10 @@ class OverlayView(ctx: Context) : View(ctx) {
             Alert.LDW_RIGHT -> "prawa linia →"
             Alert.HEADWAY -> st.lead?.headwayS?.let { String.format(pl, "%.1f s odstępu", it) } ?: "Zachowaj odstęp"
             Alert.LEAD_MOVED, Alert.GREEN_LIGHT -> "Ruszaj"
+            Alert.CURVE_LEFT, Alert.CURVE_RIGHT -> st.curve?.let { "Zwolnij do ${it.adviseKmh}" } ?: "Zwolnij"
+            Alert.ISLAND -> "Uwaga"
+            Alert.ROUNDABOUT -> "Ustąp pierwszeństwa"
+            Alert.CROSSWALK -> st.marks.firstOrNull { it.type == MarkType.CROSSWALK }?.let { "${it.z.roundToInt()} m" } ?: "Uważaj na pieszych"
         }
 
         tx.typeface = Ui.MEDIUM; tx.textSize = 20 * sp
@@ -342,6 +384,24 @@ class OverlayView(ctx: Context) : View(ctx) {
         tx.textSize = (if (v >= 100) 28 else 34) * sp
         c.drawText("$v", cx, cy + tx.textSize * 0.36f, tx)
         tx.textAlign = Paint.Align.LEFT
+    }
+
+    /** karta zakrętu pod znakiem ograniczenia: kierunek, promień, zalecana prędkość */
+    private fun drawCurve(c: Canvas, cv: Curve, kmh: Float?, belowLimit: Boolean) {
+        val w = 150 * dp; val h = 64 * dp
+        val right = width - 24 * dp
+        val top = (if (notice.isNotEmpty()) 76 else 24) * dp + (if (belowLimit) 76 * dp + 12 * dp else 0f)
+        rect.set(right - w, top, right, top + h)
+        val fast = kmh != null && kmh > cv.adviseKmh + 5
+        fill.color = Ui.PANEL; c.drawRoundRect(rect, 20 * dp, 20 * dp, fill)
+        stroke.color = if (fast) Ui.AMBER else Ui.alpha(Ui.accent, 0.6f); stroke.strokeWidth = 2 * dp
+        c.drawRoundRect(rect, 20 * dp, 20 * dp, stroke)
+        Icons.draw(c, if (cv.dir < 0) Icons.Kind.CURVE_L else Icons.Kind.CURVE_R, rect.left + 32 * dp, rect.centerY(), 34 * dp, if (fast) Ui.AMBER else Ui.accent, icon)
+        tx.textAlign = Paint.Align.LEFT
+        tx.typeface = Ui.NUM; tx.textSize = 22 * sp; tx.color = if (fast) Ui.AMBER else Ui.TEXT
+        c.drawText("${cv.adviseKmh} km/h", rect.left + 60 * dp, rect.top + 30 * dp, tx)
+        tx.typeface = Ui.BODY; tx.textSize = 13 * sp; tx.color = Ui.TEXT2
+        c.drawText(if (cv.sharp) "ostry · R ${cv.radiusM.roundToInt()} m" else "R ${cv.radiusM.roundToInt()} m", rect.left + 60 * dp, rect.top + 50 * dp, tx)
     }
 
     // ------------------------------------------------------------ drobne

@@ -63,6 +63,9 @@ object Pipeline {
     private lateinit var alerts: AlertPlayer
     private var detector: Detector? = null
     private val lanes = LaneDetector()
+    private val curves = pl.mati.caros.adas.core.CurveEstimator()
+    private val roadMarks = pl.mati.caros.adas.core.RoadMarks()
+    private val blueSigns = pl.mati.caros.adas.core.BlueSigns()
     private val calib = pl.mati.caros.adas.core.AutoCalib()
     @Volatile private var calibHorizon = -1f
     private var video: VideoSource? = null
@@ -306,7 +309,7 @@ object Pipeline {
     private fun startVideoSource(uri: android.net.Uri) {
         startedSource = "video"
         setActive("video")
-        engine.reset(); lanes.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
         setStatus("Test z filmu")
         val v = VideoSource(app, uri,
             sink = { data, w, h -> onVideoFrame(data, w, h) },
@@ -364,7 +367,7 @@ object Pipeline {
         val usb = app.getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
         if (FvCamera.find(usb) == null) return false
         setActive("fv")
-        engine.reset(); lanes.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
         setStatus("Kamera USB (FV)…")
         val c = FvCamera(app,
             sink = { data, w, h -> onFvFrame(data, w, h) },
@@ -503,7 +506,7 @@ object Pipeline {
         val o = owner ?: return
         if (phone?.running == true) return
         setActive("phone")
-        engine.reset(); lanes.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
         setStatus(detector?.error ?: "")
         val p = PhoneCamera(o, app, { onPhoneFrame(it) }, loop)
         phone = p
@@ -552,7 +555,7 @@ object Pipeline {
             h.previewSize?.let { frameW = it.width; frameH = it.height }
             usbSurface?.let { try { h.addSurface(it, false) } catch (_: Exception) {} }
             h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
-            engine.reset(); lanes.reset()
+            engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
             setStatus(detector?.error ?: "")
         }
 
@@ -636,7 +639,12 @@ object Pipeline {
                 SignFinder.find(nv21, w, h).firstOrNull()?.let { cand -> signReader?.submit(nv21, w, h, cand) }
             }
             val limit = if (prefs.signs) limits.current(t0) else null
-            val st = engine.update(t0, kmh, ln, dets, c, cfg, limit)
+            // droga: zakręty z linii pasa, oznakowanie poziome, niebieskie znaki
+            val curve = if (cfg.curves) curves.update(t0, ln) else null
+            val road = cfg.islands || cfg.crosswalks
+            val marks = if (road) roadMarks.process(nv21, w, h, c, t0, kmh) else emptyList()
+            val sign = if (road) blueSigns.process(nv21, w, h) else null
+            val st = engine.update(t0, kmh, ln, dets, c, cfg, limit, curve, marks, sign)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
             if (active != "video") {
                 if (prefs.lockOnCollision && (Alert.FCW in st.fired || Alert.CUT_IN in st.fired)) lockClip("ostrzeżenie o kolizji")
@@ -697,6 +705,14 @@ object Pipeline {
             .putExtra("camRec", loop?.active == true)
             .putExtra("camSd", true)
             .putExtra("lockedAt", lastLockAt)
+            // zakręt: promień ze znakiem (− lewo, + prawo), 0 = prosto; zalecana prędkość
+            .putExtra("curveR", st?.curve?.let { it.radiusM * it.dir } ?: 0f)
+            .putExtra("curveKmh", st?.curve?.adviseKmh ?: 0)
+            .putExtra("road", listOfNotNull(
+                st?.marks?.firstOrNull { it.type == pl.mati.caros.adas.core.MarkType.CROSSWALK }?.let { "crosswalk" },
+                st?.marks?.firstOrNull { it.type == pl.mati.caros.adas.core.MarkType.HATCH }?.let { "hatch" },
+                st?.sign?.sign?.name?.lowercase(),
+            ).joinToString(","))
         try { app.sendBroadcast(i) } catch (_: Exception) {}
     }
 

@@ -57,6 +57,9 @@ class SettingsReceiver : BroadcastReceiver() {
         "announceLimit" -> p.announceLimit = v
         "speeding" -> p.speeding = v
         "stopSign" -> p.stopSign = v
+        "curves" -> p.curves = v
+        "islands" -> p.islands = v
+        "crosswalks" -> p.crosswalks = v
         else -> {}
     }
 
@@ -64,6 +67,7 @@ class SettingsReceiver : BroadcastReceiver() {
         "fcwTtc" -> p.fcwTtc = v.coerceIn(1.2f, 3.5f)
         "ldwMinKmh" -> p.ldwMinKmh = v.coerceIn(30f, 100f)
         "speedTol" -> p.speedTol = v.coerceIn(0f, 20f)
+        "curveTol" -> p.curveTol = v.coerceIn(0f, 20f)
         "segmentMin" -> p.segmentMin = v.coerceIn(1f, 10f)
         "loopGb" -> p.loopGb = v.coerceIn(1f, 32f)
         else -> {}
@@ -82,8 +86,8 @@ class SettingsReceiver : BroadcastReceiver() {
         const val REPLY = "pl.mati.caros.adas.SETTINGS"
         const val LOCK = "pl.mati.caros.adas.LOCK"
         const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
-        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign")
-        val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb")
+        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign", "curves", "islands", "crosswalks")
+        val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb", "curveTol")
         val KEYS_STR = listOf("nightMode", "model", "source")
 
         fun send(ctx: Context, p: Prefs) {
@@ -96,6 +100,7 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("phoneRecord", p.phoneRecord).put("segmentMin", p.segmentMin.toDouble()).put("loopGb", p.loopGb.toDouble())
                 .put("signs", p.signs).put("announceLimit", p.announceLimit).put("speeding", p.speeding)
                 .put("speedTol", p.speedTol.toDouble()).put("stopSign", p.stopSign)
+                .put("curves", p.curves).put("curveTol", p.curveTol.toDouble()).put("islands", p.islands).put("crosswalks", p.crosswalks)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())
                 .put("nightMode", p.nightMode).put("model", p.model).put("source", p.source)
             try {

@@ -37,9 +37,10 @@ object Ui {
 
 /** Proste ikony rysowane ścieżkami (zaokrąglone linie jak Material Rounded). */
 object Icons {
-    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT, FILM, SAVE, PLAY, PAUSE, BACK10, FWD10, CLOSE, TRASH, DOWNLOAD }
+    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT, FILM, SAVE, PLAY, PAUSE, BACK10, FWD10, CLOSE, TRASH, DOWNLOAD, CURVE_L, CURVE_R, ISLAND, ROUNDABOUT, CROSSWALK }
 
     private val path = Path()
+    private val rect0 = android.graphics.RectF()
 
     fun draw(c: Canvas, kind: Kind, cx: Float, cy: Float, s: Float, color: Int, p: Paint) {
         p.color = color
@@ -127,6 +128,49 @@ object Icons {
                 c.drawLine(cx, cy - h * 0.75f, cx, cy + h * 0.25f, p)
                 c.drawLine(cx - h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p); c.drawLine(cx + h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p)
                 c.drawLine(cx - h * 0.7f, cy + h * 0.7f, cx + h * 0.7f, cy + h * 0.7f, p)
+            }
+            Kind.CURVE_L, Kind.CURVE_R -> {
+                // droga wyginająca się w bok + grot
+                val d = if (kind == Kind.CURVE_R) 1f else -1f
+                path.reset()
+                path.moveTo(cx - d * h * 0.35f, cy + h * 0.85f)
+                path.lineTo(cx - d * h * 0.35f, cy + h * 0.05f)
+                path.quadTo(cx - d * h * 0.35f, cy - h * 0.55f, cx + d * h * 0.45f, cy - h * 0.55f)
+                c.drawPath(path, p)
+                c.drawLine(cx + d * h * 0.45f, cy - h * 0.55f, cx + d * h * 0.12f, cy - h * 0.85f, p)
+                c.drawLine(cx + d * h * 0.45f, cy - h * 0.55f, cx + d * h * 0.12f, cy - h * 0.25f, p)
+            }
+            Kind.ISLAND -> {
+                // wysepka (kropla) i strzałka omijania z prawej
+                path.reset()
+                path.moveTo(cx - h * 0.35f, cy - h * 0.85f)
+                path.quadTo(cx - h * 0.05f, cy - h * 0.1f, cx - h * 0.35f, cy + h * 0.6f)
+                path.quadTo(cx - h * 0.65f, cy - h * 0.1f, cx - h * 0.35f, cy - h * 0.85f)
+                c.drawPath(path, p)
+                c.drawLine(cx + h * 0.45f, cy + h * 0.85f, cx + h * 0.45f, cy - h * 0.6f, p)
+                c.drawLine(cx + h * 0.2f, cy - h * 0.35f, cx + h * 0.45f, cy - h * 0.6f, p)
+                c.drawLine(cx + h * 0.7f, cy - h * 0.35f, cx + h * 0.45f, cy - h * 0.6f, p)
+            }
+            Kind.ROUNDABOUT -> {
+                for (k in 0 until 3) {
+                    val a0 = -90f + k * 120f + 15f
+                    rect0.set(cx - h * 0.6f, cy - h * 0.6f, cx + h * 0.6f, cy + h * 0.6f)
+                    c.drawArc(rect0, a0, 80f, false, p)
+                    val a = Math.toRadians((a0 + 80f).toDouble())
+                    val ex = cx + (Math.cos(a) * h * 0.6f).toFloat(); val ey = cy + (Math.sin(a) * h * 0.6f).toFloat()
+                    val t = Math.toRadians((a0 + 80f + 90f).toDouble())
+                    val tx = Math.cos(t).toFloat(); val ty = Math.sin(t).toFloat()
+                    c.drawLine(ex, ey, ex - tx * h * 0.3f + ty * h * 0.18f, ey - ty * h * 0.3f - tx * h * 0.18f, p)
+                }
+            }
+            Kind.CROSSWALK -> {
+                p.style = Paint.Style.FILL
+                for (k in 0 until 4) {
+                    val x0 = cx - h * 0.85f + k * h * 0.47f
+                    c.drawRoundRect(x0, cy - h * 0.25f, x0 + h * 0.28f, cy + h * 0.85f, h * 0.06f, h * 0.06f, p)
+                }
+                p.style = Paint.Style.STROKE
+                c.drawCircle(cx, cy - h * 0.7f, s * 0.08f, p)
             }
             Kind.GEAR -> {
                 c.drawCircle(cx, cy, h * 0.32f, p)

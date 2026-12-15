@@ -60,6 +60,13 @@ data class Det(
 }
 
 /** Linia pasa na ziemi: X = a + b*Z (+ c*Z²) */
-data class LaneLine(val a: Float, val b: Float, val c: Float, val zMin: Float, val zMax: Float) {
+/**
+ * [derived] = dopasowana jako równoległa do drugiej linii (kształt nie jest niezależnym pomiarem).
+ * [cAhead] / [zArc] = łuk przed nami: od [zArc] m linia ma krzywiznę 2·[cAhead] (model „prosta, potem łuk”).
+ */
+data class LaneLine(
+    val a: Float, val b: Float, val c: Float, val zMin: Float, val zMax: Float,
+    val derived: Boolean = false, val cAhead: Float = c, val zArc: Float = 0f,
+) {
     fun xAt(z: Float) = a + b * z + c * z * z
 }
