@@ -259,6 +259,28 @@ class MainActivity : AppCompatActivity() {
         UpdateManager.addListener(updateListener)
         if (prefs.autoUpdate) UpdateManager.check(silent = true)
         hideSystemBars()
+        Pipeline.startupReport?.let { r ->
+            Pipeline.startupReport = null
+            showCrashReport(r)
+        }
+    }
+
+    /** raport z poprzedniej wywałki – do skopiowania i wysłania */
+    private fun showCrashReport(r: String) {
+        val tv = TextView(this).apply {
+            text = r; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f); setPadding(40, 20, 40, 20)
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("ADAS się wcześniej wyłączył")
+            .setView(android.widget.ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("Kopiuj") { _, _ ->
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("ADAS błąd", r))
+                android.widget.Toast.makeText(this, "Skopiowano – wklej to w czacie", android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Zamknij", null)
+            .show()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

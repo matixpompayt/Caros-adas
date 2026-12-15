@@ -113,6 +113,8 @@ object Pipeline {
     @Volatile private var frameH = FRAME_H
     @Volatile var running = false
         private set
+    /** opis wywałki z poprzedniego uruchomienia (pokazywany raz w MainActivity) */
+    @Volatile var startupReport: String? = null
 
     @Volatile var viewer: Viewer? = null
         private set
@@ -128,7 +130,19 @@ object Pipeline {
         if (inited) return
         inited = true
         app = ctx.applicationContext
+        CrashLog.install(app)
         prefs = Prefs(app)
+        // poprzednie uruchomienie padło – co robiło i dlaczego
+        val crumb = CrashLog.takeCrumb()
+        val report = CrashLog.takeReport()
+        if (crumb == CrashLog.REC && prefs.fvRecordTo != "camera") prefs.fvRecordTo = "camera"
+        if (crumb != null || report != null) {
+            startupReport = buildString {
+                if (crumb == CrashLog.REC) append("ADAS padł przy nagrywaniu obrazu z kamerki do radia. Wyłączyłem to – kamerka nagrywa znowu na swoją kartę.\n\n")
+                else if (crumb != null) append("ADAS padł w trakcie: $crumb\n\n")
+                if (report != null) append(report)
+            }.trim()
+        }
         trips = TripRecorder(app)
         loop = LoopRecorder(app, prefs) { s -> setNotice(s) }
         signReader = SignReader { v ->

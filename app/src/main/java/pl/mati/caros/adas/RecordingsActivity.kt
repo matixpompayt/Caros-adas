@@ -230,7 +230,7 @@ class RecordingsActivity : AppCompatActivity() {
             listInfo.text = "Kamerka FV nie jest podłączona albo ADAS nie działa. Uruchom ADAS z kamerką USB i spróbuj ponownie."
             return
         }
-        if (cam.state?.hasSd == false) { listInfo.text = "W kamerce nie ma karty pamięci."; return }
+        if (cam.state?.hasSd == false) { listInfo.text = "Kamerka nie widzi karty pamięci (włóż kartę microSD i podłącz kamerkę ponownie). Możesz też nagrywać do radia: ⚙ → Nagrania → Kamerka FV nagrywa na: Radio."; return }
         listInfo.text = if (inPlayback) "Wczytuję…" else "Przełączam kamerkę na przeglądanie (nagrywanie stoi, dopóki tu jesteś)…"
         val t = type
         if (listBusy) return

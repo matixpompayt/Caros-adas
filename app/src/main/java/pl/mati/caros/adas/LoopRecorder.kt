@@ -14,7 +14,6 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.StatFs
-import android.view.Surface
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
@@ -140,6 +139,8 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
     private var encoder: FrameEncoder? = null     // tylko na wątku fv-rec
     private var frameBmp: Bitmap? = null
     private var failed = false
+    /** koder sprawdzony w tym uruchomieniu (50 klatek bez wywałki) */
+    @Volatile private var coderOk = false
 
     /** kamerka FV podpięta – nagrywaj jej obraz do pamięci radia */
     fun attachFrames() = main.post {
@@ -174,11 +175,13 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         var e = encoder
         if (e == null) {
             val f = newFile()
+            if (!coderOk) CrashLog.mark(CrashLog.REC)
             e = FrameEncoder(f, bmp.width, bmp.height)
             encoder = e
             current = f
         }
         e.draw(bmp)
+        if (!coderOk && e.frames >= 50) { coderOk = true; CrashLog.clear() }
     }
 
     private fun encFail(t: Throwable) {
@@ -187,6 +190,7 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         encoder = null
         e?.let { try { it.finish() } catch (_: Throwable) {} ; main.post { segmentDone(it.file, ok = it.frames > 10) } }
         main.post { active = false }
+        CrashLog.clear()
         onInfo("Nagrywanie w radiu nie działa: ${t.message ?: t.javaClass.simpleName}")
     }
 
@@ -200,6 +204,7 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         val e = encoder ?: return
         encoder = null
         try { e.finish() } catch (_: Throwable) {}
+        CrashLog.clear()
         main.post { segmentDone(e.file, ok = e.frames > 10) }
     }
 
@@ -284,78 +289,121 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
 }
 
 /**
- * Koder H.264 z wejściem Surface: klatki rysowane sprzętowym Canvasem, znaczniki czasu z chwili rysowania
- * (zmienna liczba klatek na sekundę – film odtwarza się w czasie rzeczywistym). Wszystko na jednym wątku.
+ * Koder H.264 z wejściem YUV (COLOR_FormatYUV420Flexible + getInputImage – obsługiwane przez każdy koder od API 21).
+ * Znaczniki czasu z zegara (zmienna liczba klatek – film odtwarza się w czasie rzeczywistym). Wszystko na jednym wątku.
  */
 class FrameEncoder(val file: File, srcW: Int, srcH: Int) {
     private val w = (srcW.coerceAtMost(1920) / 16) * 16
     private val h = (srcH.coerceAtMost(1088) / 16) * 16
     private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-    private val surface: Surface
-    private val muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+    private var muxer: MediaMuxer? = null
     private var track = -1
     private var muxing = false
     private val info = MediaCodec.BufferInfo()
-    private val dst = Rect(0, 0, w, h)
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val argb = IntArray(w * h)
+    private val yRow = ByteArray(w)
+    private var scaled: Bitmap? = null
+    private var t0 = -1L
     private var lastPts = -1L
     var frames = 0
         private set
 
     init {
         val fmt = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_BIT_RATE, (w * h * 7).coerceIn(1_500_000, 12_000_000))   // 720p ≈ 6,5 Mb/s
             setInteger(MediaFormat.KEY_FRAME_RATE, 25)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         try {
             codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            surface = codec.createInputSurface()
             codec.start()
+            muxer = MediaMuxer(file.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         } catch (e: Exception) {
             try { codec.release() } catch (_: Exception) {}
-            try { muxer.release() } catch (_: Exception) {}
             file.delete()
             throw e
         }
     }
 
     fun draw(bmp: Bitmap) {
-        val c = surface.lockHardwareCanvas()
-        try { c.drawBitmap(bmp, null, dst, paint) } finally { surface.unlockCanvasAndPost(c) }
+        val idx = codec.dequeueInputBuffer(20_000)
+        if (idx < 0) { drain(false); return }          // koder nie nadąża – klatka pominięta
+        val img = codec.getInputImage(idx)
+        val now = System.nanoTime()
+        if (t0 < 0) t0 = now
+        val pts = (now - t0) / 1000
+        if (img == null) { codec.queueInputBuffer(idx, 0, 0, pts, 0); return }
+        val src = if (bmp.width == w && bmp.height == h) bmp else {
+            val s = scaled ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { scaled = it }
+            android.graphics.Canvas(s).drawBitmap(bmp, null, Rect(0, 0, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
+            s
+        }
+        src.getPixels(argb, 0, w, 0, 0, w, h)
+        val pl = img.planes
+        // Y
+        val yb = pl[0].buffer; val yrs = pl[0].rowStride; val yps = pl[0].pixelStride
+        for (y in 0 until h) {
+            var p = y * w
+            if (yps == 1) {
+                for (x in 0 until w) {
+                    val c = argb[p++]
+                    yRow[x] = (((66 * ((c shr 16) and 0xFF) + 129 * ((c shr 8) and 0xFF) + 25 * (c and 0xFF) + 128) shr 8) + 16).toByte()
+                }
+                yb.position(y * yrs); yb.put(yRow, 0, w)
+            } else {
+                for (x in 0 until w) {
+                    val c = argb[p++]
+                    yb.put(y * yrs + x * yps, (((66 * ((c shr 16) and 0xFF) + 129 * ((c shr 8) and 0xFF) + 25 * (c and 0xFF) + 128) shr 8) + 16).toByte())
+                }
+            }
+        }
+        // U, V (co drugi piksel, co druga linia)
+        val ub = pl[1].buffer; val urs = pl[1].rowStride; val ups = pl[1].pixelStride
+        val vb = pl[2].buffer; val vrs = pl[2].rowStride; val vps = pl[2].pixelStride
+        for (y in 0 until h / 2) {
+            var p = 2 * y * w
+            for (x in 0 until w / 2) {
+                val c = argb[p]; p += 2
+                val r = (c shr 16) and 0xFF; val g = (c shr 8) and 0xFF; val b = c and 0xFF
+                ub.put(y * urs + x * ups, (((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128).toByte())
+                vb.put(y * vrs + x * vps, (((112 * r - 94 * g - 18 * b + 128) shr 8) + 128).toByte())
+            }
+        }
+        codec.queueInputBuffer(idx, 0, w * h * 3 / 2, pts, 0)
         frames++
         drain(false)
     }
 
     fun finish() {
         try {
-            codec.signalEndOfInputStream()
+            val idx = codec.dequeueInputBuffer(100_000)
+            if (idx >= 0) codec.queueInputBuffer(idx, 0, 0, (System.nanoTime() - maxOf(t0, 0L)) / 1000, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
             drain(true)
         } finally {
             try { codec.stop() } catch (_: Exception) {}
             try { codec.release() } catch (_: Exception) {}
-            try { surface.release() } catch (_: Exception) {}
-            try { if (muxing) muxer.stop() } catch (_: Exception) {}
-            try { muxer.release() } catch (_: Exception) {}
+            try { if (muxing) muxer?.stop() } catch (_: Exception) {}
+            try { muxer?.release() } catch (_: Exception) {}
         }
     }
 
     private fun drain(end: Boolean) {
-        val t0 = System.currentTimeMillis()
+        val m = muxer ?: return
+        val t = System.currentTimeMillis()
         while (true) {
             val i = codec.dequeueOutputBuffer(info, if (end) 20_000L else 0L)
             when {
-                i == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!end || System.currentTimeMillis() - t0 > 3000) return }
+                i == MediaCodec.INFO_TRY_AGAIN_LATER -> { if (!end || System.currentTimeMillis() - t > 3000) return }
                 i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    if (!muxing) { track = muxer.addTrack(codec.outputFormat); muxer.start(); muxing = true }
+                    if (!muxing) { track = m.addTrack(codec.outputFormat); m.start(); muxing = true }
                 }
                 i >= 0 -> {
                     val buf = codec.getOutputBuffer(i)
                     val cfg = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
                     if (buf != null && !cfg && info.size > 0 && muxing && info.presentationTimeUs > lastPts) {
                         buf.position(info.offset); buf.limit(info.offset + info.size)
-                        muxer.writeSampleData(track, buf, info)
+                        m.writeSampleData(track, buf, info)
                         lastPts = info.presentationTimeUs
                     }
                     codec.releaseOutputBuffer(i, false)
