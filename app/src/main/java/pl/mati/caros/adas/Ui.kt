@@ -37,7 +37,7 @@ object Ui {
 
 /** Proste ikony rysowane ścieżkami (zaokrąglone linie jak Material Rounded). */
 object Icons {
-    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT, FILM, SAVE, PLAY, PAUSE, BACK10, FWD10, CLOSE, TRASH, DOWNLOAD, CURVE_L, CURVE_R, ISLAND, ROUNDABOUT, CROSSWALK }
+    enum class Kind { WARN, LANE, PERSON, GAP, GO, GEAR, LIGHT, FILM, SAVE, PLAY, PAUSE, BACK10, FWD10, CLOSE, TRASH, DOWNLOAD, SHARE, CURVE_L, CURVE_R, ISLAND, ROUNDABOUT, CROSSWALK }
 
     private val path = Path()
     private val rect0 = android.graphics.RectF()
@@ -128,6 +128,21 @@ object Icons {
                 c.drawLine(cx, cy - h * 0.75f, cx, cy + h * 0.25f, p)
                 c.drawLine(cx - h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p); c.drawLine(cx + h * 0.4f, cy - h * 0.15f, cx, cy + h * 0.25f, p)
                 c.drawLine(cx - h * 0.7f, cy + h * 0.7f, cx + h * 0.7f, cy + h * 0.7f, p)
+            }
+            Kind.SHARE -> {
+                // chmurka ze strzałką w górę (wyślij na dysk)
+                path.reset()
+                path.moveTo(cx - h * 0.45f, cy + h * 0.55f)
+                path.quadTo(cx - h * 0.95f, cy + h * 0.5f, cx - h * 0.8f, cy + h * 0.05f)
+                path.quadTo(cx - h * 0.7f, cy - h * 0.3f, cx - h * 0.35f, cy - h * 0.25f)
+                path.quadTo(cx - h * 0.15f, cy - h * 0.8f, cx + h * 0.35f, cy - h * 0.55f)
+                path.quadTo(cx + h * 0.6f, cy - h * 0.4f, cx + h * 0.55f, cy - h * 0.1f)
+                path.quadTo(cx + h * 0.95f, cy, cx + h * 0.85f, cy + h * 0.35f)
+                path.quadTo(cx + h * 0.75f, cy + h * 0.58f, cx + h * 0.45f, cy + h * 0.55f)
+                c.drawPath(path, p)
+                c.drawLine(cx, cy + h * 0.7f, cx, cy - h * 0.1f, p)
+                c.drawLine(cx - h * 0.25f, cy + h * 0.15f, cx, cy - h * 0.1f, p)
+                c.drawLine(cx + h * 0.25f, cy + h * 0.15f, cx, cy - h * 0.1f, p)
             }
             Kind.CURVE_L, Kind.CURVE_R -> {
                 // droga wyginająca się w bok + grot

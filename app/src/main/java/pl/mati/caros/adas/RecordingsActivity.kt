@@ -31,6 +31,8 @@ import kotlin.math.roundToInt
  */
 class RecordingsActivity : AppCompatActivity() {
 
+    private companion object { const val DRIVE = "com.google.android.apps.docs" }
+
     private val main = Handler(Looper.getMainLooper())
     private val dp by lazy { resources.displayMetrics.density }
 
@@ -142,6 +144,7 @@ class RecordingsActivity : AppCompatActivity() {
         btn(Icons.Kind.FWD10) { seekBy(10) }
         timeText = text("0:00", 20f, Ui.TEXT, num = true).apply { setPadding(px(12), 0, px(12), 0) }
         bar.addView(timeText)
+        btn(Icons.Kind.SHARE) { playing?.let { share(File(it), drive = true) } }.setOnLongClickListener { playing?.let { share(File(it), drive = false) }; true }
         btn(Icons.Kind.DOWNLOAD) { playing?.let { saveToGallery(File(it)) } }
         btn(Icons.Kind.TRASH) { playing?.let { confirmDelete(it) } }
         player.addView(bar, FrameLayout.LayoutParams(-2, px(72), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = px(20) })
@@ -190,7 +193,7 @@ class RecordingsActivity : AppCompatActivity() {
             files.isEmpty() && type == 1 -> "Brak zablokowanych klipów. Zapisują się same przy ostrzeżeniu o kolizji i mocnym hamowaniu albo przyciskiem ●."
             files.isEmpty() -> "Brak nagrań. ADAS nagrywa w pętli do pamięci radia, gdy działa."
             else -> "${files.size} nagrań · " + "%.1f".format(files.sumOf { it.length() } / 1e9).replace('.', ',') + " GB" +
-                (if (free >= 0f) " · wolne " + "%.1f".format(free).replace('.', ',') + " GB" else "") + " · dotknij, żeby odtworzyć"
+                (if (free >= 0f) " · wolne " + "%.1f".format(free).replace('.', ',') + " GB" else "") + " · ☁ = Dysk Google (przytrzymaj – inne aplikacje)"
         }
         for (f in files) listCol.addView(row(f), LinearLayout.LayoutParams(-1, px(64)).apply { bottomMargin = px(8) })
     }
@@ -216,6 +219,10 @@ class RecordingsActivity : AppCompatActivity() {
             r.addView(GearButton(this, Icons.Kind.SAVE).apply { setOnClickListener { Pipeline.loop?.lockFile(f); toast("Zablokowano"); load() } },
                 LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         }
+        r.addView(GearButton(this, Icons.Kind.SHARE).apply {
+            setOnClickListener { share(f, drive = true) }
+            setOnLongClickListener { share(f, drive = false); true }
+        }, LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         r.addView(GearButton(this, Icons.Kind.DOWNLOAD).apply { setOnClickListener { saveToGallery(f) } }, LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         r.addView(GearButton(this, Icons.Kind.TRASH).apply { setOnClickListener { confirmDelete(f.absolutePath) } }, LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         return r
@@ -288,6 +295,31 @@ class RecordingsActivity : AppCompatActivity() {
             }
             .setNegativeButton("Anuluj", null)
             .show()
+    }
+
+    /**
+     * Udostępnij nagranie: [drive] = prosto do aplikacji Dysk Google (ekran „Prześlij do Dysku” – wybierasz
+     * konto i folder); gdy jej nie ma albo [drive] = false – zwykłe menu „Udostępnij” (Drive, Gmail, WhatsApp…).
+     */
+    private fun share(f: File, drive: Boolean) {
+        if (!f.exists()) { toast("Plik nie istnieje"); return }
+        val uri = try { androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", f) } catch (e: Exception) {
+            toast("Nie mogę udostępnić: ${e.message}"); return
+        }
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("video/mp4")
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            .putExtra(android.content.Intent.EXTRA_SUBJECT, "CarOS ADAS – ${pretty(f.name)}")
+            .putExtra(android.content.Intent.EXTRA_TITLE, f.name)
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = android.content.ClipData.newRawUri(f.name, uri)
+        if (drive) {
+            try { startActivity(android.content.Intent(send).setPackage(DRIVE)); return } catch (_: android.content.ActivityNotFoundException) {
+                toast("Brak aplikacji Dysk Google – wybierz, gdzie wysłać")
+            } catch (_: Exception) {}
+        }
+        try { startActivity(android.content.Intent.createChooser(send, "Udostępnij nagranie").addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
+        catch (_: Exception) { toast("Nie ma aplikacji do udostępniania") }
     }
 
     /** kopia do galerii (Filmy/CarOS ADAS) */

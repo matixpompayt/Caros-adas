@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="updates" path="updates/" />
+    <!-- nagrania z pętli (Android/data/…/files/Movies/CarOS ADAS) – udostępnianie np. na Dysk Google -->
+    <external-files-path name="movies" path="Movies/" />
 </paths>
