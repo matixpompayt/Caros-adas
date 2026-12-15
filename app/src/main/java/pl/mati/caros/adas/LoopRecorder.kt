@@ -181,7 +181,7 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
             current = f
         }
         e.draw(bmp)
-        if (!coderOk && e.frames >= 50) { coderOk = true; CrashLog.clear() }
+        if (!coderOk && e.frames >= 50) { coderOk = true; CrashLog.clear(CrashLog.REC) }
     }
 
     private fun encFail(t: Throwable) {
@@ -190,8 +190,16 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         encoder = null
         e?.let { try { it.finish() } catch (_: Throwable) {} ; main.post { segmentDone(it.file, ok = it.frames > 10) } }
         main.post { active = false }
-        CrashLog.clear()
+        CrashLog.clear(CrashLog.REC)
         onInfo("Nagrywanie w radiu nie działa: ${t.message ?: t.javaClass.simpleName}")
+    }
+
+    /** zacznij nowy plik (np. zmiana pamięci) */
+    fun newSegment() = main.post {
+        when (mode) {
+            "frames" -> { main.removeCallbacks(cut); cutFrames() }
+            "camera" -> stopSegment(restart = true)
+        }
     }
 
     /** koniec pliku – zamknij bieżący, następny zacznie się z kolejną klatką */
@@ -204,7 +212,7 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         val e = encoder ?: return
         encoder = null
         try { e.finish() } catch (_: Throwable) {}
-        CrashLog.clear()
+        CrashLog.clear(CrashLog.REC)
         main.post { segmentDone(e.file, ok = e.frames > 10) }
     }
 

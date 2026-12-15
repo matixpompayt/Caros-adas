@@ -103,12 +103,32 @@ class FvCamera(
     }
 
     fun stop() {
+        stopped = true
         running = false
         if (receiverOn) { try { ctx.unregisterReceiver(permReceiver) } catch (_: Exception) {}; receiverOn = false }
     }
 
+    @Volatile private var stopped = false
+    @Volatile private var opening = false
+
+    /**
+     * Otwieranie na osobnym wątku, dopiero gdy poprzednie połączenie (np. przed restartem) jest całkiem zamknięte –
+     * dwa połączenia naraz do tej samej kamerki wywalają systemową obsługę USB.
+     */
     private fun open(d: UsbDevice) {
-        if (running) return
+        if (running || opening) return
+        opening = true
+        val prev = lastWorker
+        lastWorker = thread(name = "fv-camera", priority = Thread.MAX_PRIORITY - 1) {
+            try { if (prev != null && prev != Thread.currentThread()) prev.join(5000) } catch (_: InterruptedException) {}
+            val ok = !stopped && openNow(d)
+            opening = false
+            if (ok) loop()
+        }
+    }
+
+    private fun openNow(d: UsbDevice): Boolean {
+        CrashLog.mark(CrashLog.USB_OPEN)
         val i = (0 until d.interfaceCount).map { d.getInterface(it) }
             .firstOrNull { it.interfaceClass == UsbConstants.USB_CLASS_MASS_STORAGE } ?: d.getInterface(0)
         var inE: UsbEndpoint? = null
@@ -118,13 +138,14 @@ class FvCamera(
             if (e.type != UsbConstants.USB_ENDPOINT_XFER_BULK) continue
             if (e.direction == UsbConstants.USB_DIR_IN) inE = e else outE = e
         }
-        if (inE == null || outE == null) { onState("Kamera USB: brak punktów końcowych"); onLost(); return }
-        val c = usb.openDevice(d) ?: run { onState("Nie mogę otworzyć kamery USB"); onLost(); return }
+        if (inE == null || outE == null) { CrashLog.clear(CrashLog.USB_OPEN); onState("Kamera USB: brak punktów końcowych"); onLost(); return false }
+        val c = usb.openDevice(d) ?: run { CrashLog.clear(CrashLog.USB_OPEN); onState("Nie mogę otworzyć kamery USB"); onLost(); return false }
         // force = true – odłącza systemowy sterownik pendrive'a
-        if (!c.claimInterface(i, true)) { c.close(); onState("Kamera USB zajęta przez inną aplikację"); onLost(); return }
-        conn = c; intf = i; epIn = inE; epOut = outE
+        if (!c.claimInterface(i, true)) { c.close(); CrashLog.clear(CrashLog.USB_OPEN); onState("Kamera USB zajęta przez inną aplikację"); onLost(); return false }
+        io.lock()
+        try { conn = c; intf = i; epIn = inE; epOut = outE } finally { io.unlock() }
         running = true
-        thread(name = "fv-camera", priority = Thread.MAX_PRIORITY - 1) { loop() }
+        return true
     }
 
     private fun loop() {
@@ -184,7 +205,7 @@ class FvCamera(
                     BitmapFactory.decodeByteArray(data, start, len - start, opts)
                 } ?: continue
                 bmps[bi] = bmp
-                if (!checked || msg) { checked = true; msg = false; onState("") }
+                if (!checked || msg) { checked = true; msg = false; onState(""); CrashLog.clear(CrashLog.USB_OPEN) }
                 if (!timeSynced) { timeSynced = true; syncTime() }
                 if (!recApplied) state?.let { st -> recApplied = true; if (st.hasSd && !st.playback && st.recording != camRecord) setRecording(camRecord) }
                 lastGood = android.os.SystemClock.elapsedRealtime()
@@ -205,9 +226,14 @@ class FvCamera(
         } finally {
             val wasRunning = running
             running = false
-            try { conn?.releaseInterface(intf) } catch (_: Exception) {}
-            try { conn?.close() } catch (_: Exception) {}
-            conn = null
+            // zamykanie pod blokadą – żaden inny wątek nie może być wtedy w bulkTransfer na tym połączeniu
+            io.lock()
+            try {
+                try { conn?.releaseInterface(intf) } catch (_: Exception) {}
+                try { conn?.close() } catch (_: Exception) {}
+                conn = null
+            } finally { io.unlock() }
+            CrashLog.clear(CrashLog.USB_OPEN)
             if (wasRunning) onLost()
         }
     }
@@ -453,6 +479,8 @@ class FvCamera(
         private const val MAX_FRAME = 0x96000
         private const val CHUNK = 0x10000
         private const val MAX_FILES = 5000
+        /** wątek ostatniego połączenia – nowe czeka, aż się zakończy */
+        @Volatile private var lastWorker: Thread? = null
         private const val TIMEOUT = 1000
         private const val ACTION_PERM = "pl.mati.caros.adas.FV_USB_PERMISSION"
 

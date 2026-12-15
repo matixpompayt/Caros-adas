@@ -41,7 +41,12 @@ object CrashLog {
 
     /** zapisz synchronicznie, co zaraz robimy (przeżyje natywny crash) */
     fun mark(what: String) { if (installed) sp().edit().putString(KEY, what).commit() }
-    fun clear() { if (installed && sp().contains(KEY)) sp().edit().remove(KEY).commit() }
+    /** zdejmij okruszek ([what] = tylko gdy to ten) */
+    fun clear(what: String? = null) {
+        if (!installed) return
+        val cur = sp().getString(KEY, null) ?: return
+        if (what == null || cur == what) sp().edit().remove(KEY).commit()
+    }
 
     /** okruszek z poprzedniego uruchomienia (proces padł w trakcie) – raz */
     fun takeCrumb(): String? {
@@ -60,6 +65,7 @@ object CrashLog {
     }
 
     const val REC = "nagrywanie w radiu (koder wideo)"
+    const val USB_OPEN = "łączenie z kamerką FV (USB)"
     private const val KEY = "crumb"
     private const val FILE = "crash.txt"
 }

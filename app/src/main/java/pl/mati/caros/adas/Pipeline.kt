@@ -239,8 +239,9 @@ object Pipeline {
     val isInit get() = ::prefs.isInitialized
 
     /** ponowne uruchomienie kamery (np. włączenie / wyłączenie nagrywania z telefonu) */
+    /** ponowne uruchomienie kamery telefonu (np. nagrywanie wł./wył.) – kamerki FV nie ruszamy */
     fun restartCamera() {
-        main.post { if (running && videoUri == null && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() } }
+        main.post { if (running && videoUri == null && active != "fv" && hasPerm(Manifest.permission.CAMERA)) { stopCamera(); startCamera() } }
     }
 
     fun settingsChanged() {
@@ -374,6 +375,28 @@ object Pipeline {
             c.onJpeg = { d, off, len -> loop?.frameJpeg(d, off, len) }
         }
         return c.start()
+    }
+
+    /** zmiana „Kamerka FV nagrywa na” – na żywo, bez ponownego łączenia z kamerką */
+    fun applyRecordTarget() {
+        if (!inited) return
+        main.post {
+            val c = fv ?: return@post
+            val to = prefs.fvRecordTo
+            c.camRecord = to != "radio"
+            if (to == "camera") { c.onJpeg = null; loop?.detach() }
+            else if (c.onJpeg == null) { loop?.attachFrames(); c.onJpeg = { d, off, len -> loop?.frameJpeg(d, off, len) } }
+            kotlin.concurrent.thread(name = "fv-rec-mode") {
+                val st = c.state
+                if (st != null && st.hasSd && !st.playback && st.recording != c.camRecord) c.setRecording(c.camRecord)
+            }
+        }
+    }
+
+    /** zmiana pamięci w radiu – następny plik już w nowym miejscu */
+    fun applyStorage() {
+        if (!inited) return
+        loop?.newSegment()
     }
 
     /** nagrania kamerki FV idą (też) do radia */

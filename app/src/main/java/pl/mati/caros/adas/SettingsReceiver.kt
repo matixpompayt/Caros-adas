@@ -73,8 +73,8 @@ class SettingsReceiver : BroadcastReceiver() {
         "nightMode" -> if (v in listOf("auto", "on", "off")) p.nightMode = v else {}
         "model" -> if (v in listOf("auto", "fast", "accurate")) p.model = v else {}
         "source" -> if (v in listOf("auto", "usb", "phone")) p.source = v else {}
-        "fvRecordTo" -> if (v in listOf("camera", "radio", "both")) { p.fvRecordTo = v; if (Pipeline.isInit) Pipeline.restartCamera(); Unit } else {}
-        "recStorage" -> if (v in listOf("internal", "sd")) { p.recStorage = v; if (Pipeline.isInit) Pipeline.restartCamera(); Unit } else {}
+        "fvRecordTo" -> if (v in listOf("camera", "radio", "both")) { p.fvRecordTo = v; if (Pipeline.isInit) Pipeline.applyRecordTarget(); Unit } else {}
+        "recStorage" -> if (v in listOf("internal", "sd")) { p.recStorage = v; if (Pipeline.isInit) Pipeline.applyStorage(); Unit } else {}
         else -> {}
     }
 
