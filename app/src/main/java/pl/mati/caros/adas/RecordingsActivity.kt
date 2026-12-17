@@ -65,6 +65,8 @@ class RecordingsActivity : AppCompatActivity() {
         if (name != null && !name.startsWith("/")) name = Pipeline.loop?.find(name)?.absolutePath
         if (name != null) play(name) else load()
         main.post(ticker)
+        androidx.core.content.ContextCompat.registerReceiver(this, clipResult, android.content.IntentFilter("pl.mati.caros.adas.CLIP_RESULT"),
+            androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
     }
 
     // ADAS pracuje dalej, gdy oglądasz nagrania (podgląd jest pod spodem) – zatrzymuje się dopiero, gdy żaden ekran ADAS nie jest widoczny
@@ -80,7 +82,42 @@ class RecordingsActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
+        try { unregisterReceiver(clipResult) } catch (_: Exception) {}
         super.onDestroy()
+    }
+
+    /** odpowiedź CAR OS: czy oferta nagrania poszła do telefonu */
+    private val clipResult = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: android.content.Context, i: android.content.Intent) {
+            val err = i.getStringExtra("err")
+            showBusy(null)
+            if (err == null) {
+                AlertDialog.Builder(this@RecordingsActivity)
+                    .setTitle("Wysłano do CAR OS Connect")
+                    .setMessage("Otwórz CAR OS Connect na telefonie – nagranie pobierze się samo prosto z radia.\n\nTelefon musi mieć włączony hotspot, a radio być z nim połączone. Link jest ważny 30 minut.")
+                    .setPositiveButton("OK", null).show()
+            } else toast(err)
+        }
+    }
+
+    /** wyślij nagranie do telefonu (CAR OS Connect pobiera z radia w sieci hotspotu) */
+    private fun toPhone(f0: File) {
+        val l = Pipeline.loop
+        // z pętli → do zablokowanych, żeby nie skasowało się w trakcie pobierania
+        val f = if (l != null && !l.isLocked(f0)) {
+            l.lockFile(f0)
+            File(f0.parentFile?.parentFile, "locked/${f0.name}").takeIf { it.exists() } ?: f0
+        } else f0
+        showBusy("Wysyłam do CAR OS Connect…")
+        thread(name = "clip-offer") {
+            val err = ClipShareService.offer(applicationContext, f)
+            if (err != null) { showBusy(null); toast(err); return@thread }
+            // CAR OS odpowie broadcastem; gdy nie odpowie (stary CAR OS / nie działa)
+            main.postDelayed({
+                if (busyView.visibility == View.VISIBLE) { showBusy(null); toast("CAR OS nie odpowiada – zaktualizuj CAR OS albo uruchom radio ponownie") }
+            }, 8000)
+        }
+        if (type == 0) main.postDelayed({ load() }, 300)
     }
 
     @Deprecated("Deprecated in Java")
@@ -144,6 +181,7 @@ class RecordingsActivity : AppCompatActivity() {
         btn(Icons.Kind.FWD10) { seekBy(10) }
         timeText = text("0:00", 20f, Ui.TEXT, num = true).apply { setPadding(px(12), 0, px(12), 0) }
         bar.addView(timeText)
+        btn(Icons.Kind.PHONE) { playing?.let { toPhone(File(it)) } }
         btn(Icons.Kind.SHARE) { playing?.let { share(File(it), drive = true) } }.setOnLongClickListener { playing?.let { share(File(it), drive = false) }; true }
         btn(Icons.Kind.DOWNLOAD) { playing?.let { saveToGallery(File(it)) } }
         btn(Icons.Kind.TRASH) { playing?.let { confirmDelete(it) } }
@@ -193,7 +231,7 @@ class RecordingsActivity : AppCompatActivity() {
             files.isEmpty() && type == 1 -> "Brak zablokowanych klipów. Zapisują się same przy ostrzeżeniu o kolizji i mocnym hamowaniu albo przyciskiem ●."
             files.isEmpty() -> "Brak nagrań. ADAS nagrywa w pętli do pamięci radia, gdy działa."
             else -> "${files.size} nagrań · " + "%.1f".format(files.sumOf { it.length() } / 1e9).replace('.', ',') + " GB" +
-                (if (free >= 0f) " · wolne " + "%.1f".format(free).replace('.', ',') + " GB" else "") + " · ☁ = Dysk Google (przytrzymaj – inne aplikacje)"
+                (if (free >= 0f) " · wolne " + "%.1f".format(free).replace('.', ',') + " GB" else "") + " · 📱 = na telefon (CAR OS Connect) · ☁ = Dysk Google"
         }
         for (f in files) listCol.addView(row(f), LinearLayout.LayoutParams(-1, px(64)).apply { bottomMargin = px(8) })
     }
@@ -219,6 +257,8 @@ class RecordingsActivity : AppCompatActivity() {
             r.addView(GearButton(this, Icons.Kind.SAVE).apply { setOnClickListener { Pipeline.loop?.lockFile(f); toast("Zablokowano"); load() } },
                 LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         }
+        r.addView(GearButton(this, Icons.Kind.PHONE).apply { setOnClickListener { toPhone(f) } },
+            LinearLayout.LayoutParams(px(44), px(44)).apply { leftMargin = px(8) })
         r.addView(GearButton(this, Icons.Kind.SHARE).apply {
             setOnClickListener { share(f, drive = true) }
             setOnLongClickListener { share(f, drive = false); true }
