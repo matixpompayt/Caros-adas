@@ -58,6 +58,7 @@ class SettingsReceiver : BroadcastReceiver() {
         "speeding" -> p.speeding = v
         "stopSign" -> p.stopSign = v
         "curves" -> p.curves = v
+        "recStamp" -> p.recStamp = v
         "islands" -> p.islands = v
         "crosswalks" -> p.crosswalks = v
         else -> {}
@@ -86,7 +87,7 @@ class SettingsReceiver : BroadcastReceiver() {
         const val REPLY = "pl.mati.caros.adas.SETTINGS"
         const val LOCK = "pl.mati.caros.adas.LOCK"
         const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
-        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign", "curves", "islands", "crosswalks")
+        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign", "curves", "islands", "crosswalks", "recStamp")
         val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb", "curveTol")
         val KEYS_STR = listOf("nightMode", "model", "source")
 
@@ -100,7 +101,7 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("phoneRecord", p.phoneRecord).put("segmentMin", p.segmentMin.toDouble()).put("loopGb", p.loopGb.toDouble())
                 .put("signs", p.signs).put("announceLimit", p.announceLimit).put("speeding", p.speeding)
                 .put("speedTol", p.speedTol.toDouble()).put("stopSign", p.stopSign)
-                .put("curves", p.curves).put("curveTol", p.curveTol.toDouble()).put("islands", p.islands).put("crosswalks", p.crosswalks)
+                .put("recStamp", p.recStamp).put("curves", p.curves).put("curveTol", p.curveTol.toDouble()).put("islands", p.islands).put("crosswalks", p.crosswalks)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())
                 .put("nightMode", p.nightMode).put("model", p.model).put("source", p.source)
             try {

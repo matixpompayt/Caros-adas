@@ -158,7 +158,17 @@ object Pipeline {
             }.trim()
         }
         trips = TripRecorder(app)
-        loop = LoopRecorder(app, prefs) { s -> setNotice(s) }
+        loop = LoopRecorder(app, prefs) { s -> setNotice(s) }.also { l ->
+            // napis na nagraniu: prędkość (OBD z CAR OS / GPS) i bieżąca kalibracja – do analizy nagrań
+            l.overlay = {
+                if (!prefs.recStamp) null else LoopRecorder.Stamp(
+                    speed.kmh, speed.source,
+                    "ADAS ${BuildConfig.VERSION_NAME} · kąt %.0f° · horyzont %.3f%s · maska %.3f · wys. %.2f m · przes. %.2f m".format(
+                        java.util.Locale.US, prefs.hfov, calibHorizon.takeIf { it > 0f } ?: prefs.horizon,
+                        if (calibHorizon > 0f) " (auto)" else "", prefs.bonnet, prefs.camHeight, prefs.camOffset),
+                )
+            }
+        }
         signReader = SignReader { v ->
             if (limits.add(SystemClock.elapsedRealtime(), v) && prefs.announceLimit) alerts.say("Ograniczenie $v")
         }

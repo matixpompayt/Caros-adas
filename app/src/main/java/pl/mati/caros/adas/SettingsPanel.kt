@@ -114,6 +114,7 @@ class SettingsPanel(
         }
         section("Nagrania", "ADAS nagrywa obraz z kamery w pętli do pamięci radia – najstarsze pliki kasują się same. Klip blokowany przed nadpisaniem przy zdarzeniach albo przyciskiem ●.") {
             toggle(it, "Nagrywaj w pętli do pamięci radia", p::phoneRecord) { Pipeline.applyRecording() }
+            toggle(it, "Prędkość na nagraniu (i kalibracja ADAS)", p::recStamp)
             slider(it, "Długość pliku", p::segmentMin, 1f, 10f, 1f) { v -> "${v.roundToInt()} min" }
             slider(it, "Miejsce na pętlę w radiu", p::loopGb, 1f, 32f, 1f) { v -> "${v.roundToInt()} GB" }
             toggle(it, "Zapisz klip przy ostrzeżeniu o kolizji", p::lockOnCollision)

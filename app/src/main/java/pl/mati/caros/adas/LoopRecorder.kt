@@ -166,9 +166,10 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         if (mode != "frames" || failed) return
         val o = BitmapFactory.Options().apply { inMutable = true; inBitmap = frameBmp }
         val bmp = try { BitmapFactory.decodeByteArray(jpeg, 0, jpegLen, o) } catch (_: IllegalArgumentException) {
-            BitmapFactory.decodeByteArray(jpeg, 0, jpegLen)
+            BitmapFactory.decodeByteArray(jpeg, 0, jpegLen, BitmapFactory.Options().apply { inMutable = true })
         } ?: return
         frameBmp = bmp
+        overlay?.invoke()?.let { stamp(bmp, it) }
         var e = encoder
         if (e == null) {
             val f = newFile()
@@ -179,6 +180,39 @@ class LoopRecorder(private val ctx: Context, private val prefs: Prefs, private v
         }
         e.draw(bmp)
         if (!coderOk && e.frames >= 50) { coderOk = true; CrashLog.clear(CrashLog.REC) }
+    }
+
+    /** napis na nagraniu: prędkość (duża, lewy górny róg) i kalibracja ADAS (mała, lewy dolny) */
+    class Stamp(val kmh: Float?, val src: String, val calib: String)
+
+    /** dostawca napisu (Pipeline); null = bez napisu */
+    @Volatile var overlay: (() -> Stamp?)? = null
+
+    private val stampBg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x99000000.toInt() }
+    private val stampBig = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt(); typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+    }
+    private val stampSmall = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFE0E0E0.toInt() }
+
+    private fun stamp(b: Bitmap, s: Stamp) {
+        if (!b.isMutable) return
+        val c = android.graphics.Canvas(b)
+        val u = b.height / 720f
+        stampBig.textSize = 46f * u
+        stampSmall.textSize = 20f * u
+        val big = s.kmh?.let { "${Math.round(it)} km/h" } ?: "— km/h"
+        val sub = if (s.kmh != null) s.src else "brak prędkości"
+        val w = maxOf(stampBig.measureText(big), stampSmall.measureText(sub)) + 32f * u
+        val r = android.graphics.RectF(16f * u, 16f * u, 16f * u + w, 16f * u + 90f * u)
+        c.drawRoundRect(r, 14f * u, 14f * u, stampBg)
+        c.drawText(big, r.left + 16f * u, r.top + 52f * u, stampBig)
+        c.drawText(sub, r.left + 16f * u, r.top + 78f * u, stampSmall)
+        if (s.calib.isNotEmpty()) {
+            val cw = stampSmall.measureText(s.calib) + 20f * u
+            val cr = android.graphics.RectF(16f * u, b.height - 44f * u, 16f * u + cw, b.height - 14f * u)
+            c.drawRoundRect(cr, 8f * u, 8f * u, stampBg)
+            c.drawText(s.calib, cr.left + 10f * u, cr.bottom - 9f * u, stampSmall)
+        }
     }
 
     private fun encFail(t: Throwable) {

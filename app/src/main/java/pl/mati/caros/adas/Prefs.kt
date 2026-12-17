@@ -47,6 +47,8 @@ class Prefs(ctx: Context) {
     var speedTol by f("speedTol", 10f)
     var stopSign by b("stopSign", true)
     var curves by b("curves", true)
+    /** na nagraniu w radiu: prędkość i kalibracja ADAS */
+    var recStamp by b("recStamp", true)
     var curveTol by f("curveTol", 10f)
     var islands by b("islands", true)
     var crosswalks by b("crosswalks", true)
