@@ -61,7 +61,9 @@ class CurveEstimator {
             val a = 1f - exp(-dt / TAU_MS)
             k = if (dt == 0L) med else k + a * (med - k)
         }
-        val dir = if (abs(k) >= K_MIN) (if (k > 0) 1 else -1) else 0
+        // histereza: zgłoszenie od R 350 m, koniec dopiero poniżej 1/500 (bez migania na granicy)
+        val thr = if (current != null) K_OFF else K_MIN
+        val dir = if (abs(k) >= thr) (if (k > 0) 1 else -1) else 0
         if (dir != 0) {
             straightSince = -1L
             if (dir != dirHeld) { dirHeld = dir; since = tMs }
@@ -82,7 +84,8 @@ class CurveEstimator {
     }
 
     companion object {
-        const val K_MIN = 1f / 400f      // od R 400 m mówimy „zakręt”
+        const val K_MIN = 1f / 350f      // od R 350 m mówimy „zakręt”
+        const val K_OFF = 1f / 500f
         const val K_MAX = 1f / 15f
         const val MIN_ZMAX = 18f
         const val TAU_MS = 250f

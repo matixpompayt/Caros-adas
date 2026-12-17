@@ -67,18 +67,18 @@ class LaneDetector {
                     if (runStart < 0) { runStart = x; bestR = 0 }
                     if (resp > bestR) { bestR = resp; bestX = x }
                 } else if (runStart >= 0) {
-                    cam.toGround(bestX.toFloat(), y.toFloat())?.let { pts.add(it) }
+                    if (alongRoad(yPlane, w, h, cam, bestX, y, wm)) cam.toGround(bestX.toFloat(), y.toFloat())?.let { pts.add(it) }
                     runStart = -1
                 }
                 x++
             }
-            if (runStart >= 0) cam.toGround(bestX.toFloat(), y.toFloat())?.let { pts.add(it) }
+            if (runStart >= 0 && alongRoad(yPlane, w, h, cam, bestX, y, wm)) cam.toGround(bestX.toFloat(), y.toFloat())?.let { pts.add(it) }
             y -= if (dy < FAR_DY) 1 else ROW_STEP     // daleko każdy wiersz (jeden wiersz = kilka metrów drogi)
         }
 
         // akumulacja: bieżące + przesunięte punkty z poprzednich klatek
         val fitPts: List<Pt>
-        if (tMs >= 0) {
+        if (tMs >= 0 && speedKmh != null && HIST_MS > 0) {
             while (history.isNotEmpty() && (tMs - history.first().first > HIST_MS || history.first().first > tMs)) history.removeFirst()
             val v = (speedKmh ?: 0f) / 3.6f
             // krzywizna drogi (z linii): auto jedzie po łuku – stare punkty przesuwamy i obracamy
@@ -127,6 +127,15 @@ class LaneDetector {
         if (nr != null) { rightHits++; rightMiss = 0 } else rightMiss++
         if (leftMiss >= KEEP) { left = null; leftHits = 0 }
         if (rightMiss >= KEEP) { right = null; rightHits = 0 }
+        // zmiana pasa: linia przeszła na drugą stronę środka auta – zamienia stronę, po starej stronie szukamy nowej
+        val l0 = left; val r0 = right
+        if (l0 != null && l0.a > 0f) {
+            right = l0; rightHits = leftHits; rightMiss = 0
+            left = null; leftHits = 0; leftMiss = 0
+        } else if (r0 != null && r0.a < 0f) {
+            left = r0; leftHits = rightHits; leftMiss = 0
+            right = null; rightHits = 0; rightMiss = 0
+        }
 
         return Result(
             if (leftHits >= CONFIRM) left else null,
@@ -149,6 +158,34 @@ class LaneDetector {
     }
 
     private fun tol(z: Float) = 0.08f + 0.006f * z
+
+    /**
+     * Czy jasny pasek biegnie wzdłuż drogi (w stronę punktu zbiegu na horyzoncie), a nie pionowo w obrazie.
+     * Odbicia latarni i świateł na mokrym asfalcie to pionowe smugi – farba linii jest skośna (zbiega do horyzontu).
+     * Blisko środka obrazu oba kierunki są te same – wtedy nie rozstrzygamy (odrzuci to warunek na |a| linii).
+     */
+    private fun alongRoad(yp: ByteArray, w: Int, h: Int, cam: Cam, x: Int, y: Int, wm: Int): Boolean {
+        val dy = y - cam.yh
+        val k = (dy * 0.12f).roundToInt().coerceIn(2, 8)
+        val vpx = cam.cx
+        var road = 0; var vert = 0; var n = 0
+        for (s in intArrayOf(-k, k)) {
+            val y2 = y + s
+            if (y2 <= cam.yh + 1 || y2 >= h) continue
+            val xr = (x + (x - vpx) * s / dy).roundToInt()
+            if (kotlin.math.abs(xr - x) < wm) return true          // kierunki nie do odróżnienia
+            road += lum(yp, w, xr, y2, wm); vert += lum(yp, w, x, y2, wm); n++
+        }
+        if (n == 0) return true
+        return road >= vert - 12 * n
+    }
+
+    private fun lum(yp: ByteArray, w: Int, x: Int, y: Int, wm: Int): Int {
+        val h2 = maxOf(1, wm / 2)
+        var s = 0; var c = 0
+        for (xx in (x - h2).coerceAtLeast(0)..(x + h2).coerceAtMost(w - 1)) { s += yp[y * w + xx].toInt() and 0xFF; c++ }
+        return if (c == 0) 0 else s / c
+    }
 
     /** linia równoległa do [s] po stronie [side] (+1 prawo / −1 lewo), w odległości 2,3–4,9 m; null gdy za mało punktów */
     private fun parallel(s: LaneLine, p: List<Pt>, side: Int): LaneLine? {
@@ -216,6 +253,8 @@ class LaneDetector {
         val coef = leastSquares(bestIn, quad) ?: return null
         val c = coef[2].coerceIn(-C_MAX, C_MAX)
         if (abs(coef[1]) > MAX_SLOPE) return null
+        // nowa linia nie może przechodzić pod autem (|a| < 0,6 m) – to smugi odbić prosto przed kamerą, nie farba
+        if (!tracking && abs(coef[0]) < MIN_A_NEW) return null
         val (cA, zA) = if (zMax - zMin > 12f && bestIn.size >= 12) arcAhead(bestIn, c) else (c to 0f)
         return LaneLine(coef[0], coef[1], c, zMin, zMax, cAhead = cA, zArc = zA)
     }
@@ -302,12 +341,14 @@ class LaneDetector {
         const val MIN_SPAN = 5f        // m
         const val MIN_INLIERS_TRACK = 5
         const val MIN_SPAN_TRACK = 3f
-        const val HIST_MS = 500L
+        /** punkty z poprzednich klatek: na prawdziwym nagraniu (zła kalibracja kąta, mokra droga) bardziej szkodziły niż pomagały – wyłączone */
+        const val HIST_MS = 0L
         const val MAX_SLOPE = 0.18f
         /** maks. krzywizna linii: c = 1/(2R) → R ≈ 40 m */
         const val C_MAX = 0.0125f
         /** różnica c między liniami, od której uznajemy, że się nie zgadzają (~R 400 m) */
         const val C_DISAGREE = 0.0012f
+        const val MIN_A_NEW = 0.6f
         const val RANSAC_IT = 90
         const val KEEP = 10            // ile klatek trzymać linię bez wykrycia (przerwy w przerywanej)
         const val CONFIRM = 3          // ile klatek z rzędu żeby uznać linię

@@ -642,7 +642,7 @@ object Pipeline {
             // droga: zakręty z linii pasa, oznakowanie poziome, niebieskie znaki
             val curve = if (cfg.curves) curves.update(t0, ln) else null
             val road = cfg.islands || cfg.crosswalks
-            val marks = if (road) roadMarks.process(nv21, w, h, c, t0, kmh) else emptyList()
+            val marks = if (road) roadMarks.process(nv21, w, h, c, t0, kmh, listOfNotNull(ln.left, ln.right)) else emptyList()
             val sign = if (road) blueSigns.process(nv21, w, h) else null
             val st = engine.update(t0, kmh, ln, dets, c, cfg, limit, curve, marks, sign)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)

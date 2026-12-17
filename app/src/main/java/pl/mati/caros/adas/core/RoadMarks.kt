@@ -22,14 +22,17 @@ class RoadMarks {
         val w get() = x1 - x0
     }
 
+    private var laneLines: List<LaneLine> = emptyList()
     private val prof = IntArray(N)
     private val sorted = IntArray(N)
     private val hits = HashMap<MarkType, ArrayDeque<Pair<Long, RoadMark>>>()
+    private val frames = ArrayDeque<Long>()
 
-    fun reset() = hits.clear()
+    fun reset() { hits.clear(); frames.clear() }
 
     /** potwierdzone oznakowanie w tej klatce (najbliższe każdego typu) */
-    fun process(yPlane: ByteArray, w: Int, h: Int, cam: Cam, tMs: Long, speedKmh: Float?): List<RoadMark> {
+    fun process(yPlane: ByteArray, w: Int, h: Int, cam: Cam, tMs: Long, speedKmh: Float?, lanes: List<LaneLine> = emptyList()): List<RoadMark> {
+        laneLines = lanes
         val bands = ArrayList<Pair<Float, Array<Boolean>>>()
         val runsBy = ArrayList<List<Run>>()
         var z = Z0
@@ -41,17 +44,21 @@ class RoadMarks {
         }
         val found = ArrayList<RoadMark>()
         crosswalk(bands, runsBy)?.let { found += it }
-        hatch(bands, runsBy)?.let { found += it }
+        hatch(bands, runsBy)?.let { m -> if (lanes.none { abs(it.xAt(m.z) - m.x) < 0.5f && m.width < 1.2f }) found += m }
 
         // potwierdzanie w czasie (odległość przesuwamy o przejechaną drogę)
         val v = (speedKmh ?: 0f) / 3.6f
+        frames.addLast(tMs)
+        while (frames.isNotEmpty() && tMs - frames.first() > WINDOW_MS) frames.removeFirst()
         val out = ArrayList<RoadMark>()
         for (t in MarkType.values()) {
             val q = hits.getOrPut(t) { ArrayDeque() }
             while (q.isNotEmpty() && tMs - q.first().first > WINDOW_MS) q.removeFirst()
             val cur = found.firstOrNull { it.type == t }
             if (cur != null) q.addLast(tMs to cur)
-            if (q.size >= CONFIRM && cur != null) {
+            // kreskowanie: ≥ 4 trafienia i w ≥ 40% klatek z ostatniej sekundy (pojedyncze błyski odpadają)
+            val need = if (t == MarkType.HATCH) maxOf(CONFIRM_HATCH, (frames.size * 2 + 4) / 5) else CONFIRM
+            if (q.size >= need && cur != null) {
                 // spójność: przewidywana odległość z najstarszego trafienia ±4 m
                 val (t0, m0) = q.first()
                 val pred = m0.z - v * (tMs - t0) / 1000f
@@ -131,15 +138,21 @@ class RoadMarks {
 
     /** kreskowanie: szerokie jasne odcinki przesuwające się w bok o ≥ 0,4 m na metr odległości, w ≥ 3 pasmach z rzędu */
     private fun hatch(bands: List<Pair<Float, Array<Boolean>>>, runsBy: List<List<Run>>): RoadMark? {
-        val wide = runsBy.map { rs -> rs.filter { it.w in 0.35f..1.3f } }
+        // szerokie jasne odcinki, nie na wykrytych liniach pasa (linie w nocy „puchną” od odblasku)
+        val wide = runsBy.mapIndexed { bi, rs ->
+            val z = Z0 + bi * DZ
+            rs.filter { r -> r.w in 0.35f..1.3f && laneLines.none { abs(it.xAt(z) - r.c) < 0.45f } }
+        }
         val masks = wide.map { rs -> BooleanArray(N).also { m -> for (r in rs) for (k in idx(r.x0) until idx(r.x1)) m[k] = true } }
         val shifts = (0 until bands.size - 1).map { i ->
             if (wide[i].isEmpty() || wide[i + 1].isEmpty()) null else diagonalShift(masks[i], masks[i + 1])
         }
-        for (i in 0 until shifts.size - 1) {
-            // dwa kolejne ukosy (kierunku nie sprawdzamy – przy pasach co 2 m przesunięcie o 1 m wygląda tak samo w obie strony)
-            if (shifts[i] == null || shifts[i + 1] == null) continue
-            val rs = (i..i + 2).flatMap { wide[it] }
+        for (i in 0 until shifts.size - 2) {
+            // trzy kolejne ukosy (kierunku nie sprawdzamy – przy pasach co 2 m przesunięcie o 1 m wygląda tak samo w obie strony)
+            if (shifts[i] == null || shifts[i + 1] == null || shifts[i + 2] == null) continue
+            // kreskowanie: kilka pasów (≥ 5 na 4 pasma), w każdym paśmie coś jest
+            if ((i..i + 3).any { wide[it].isEmpty() } || (i..i + 3).sumOf { wide[it].size } < 5) continue
+            val rs = (i..i + 3).flatMap { wide[it] }
             val x0 = rs.minOf { it.x0 }; val x1 = rs.maxOf { it.x1 }
             return RoadMark(MarkType.HATCH, (x0 + x1) / 2f, bands[i].first, x1 - x0)
         }
@@ -181,5 +194,6 @@ class RoadMarks {
         const val THR = 24
         const val WINDOW_MS = 1000L
         const val CONFIRM = 3
+        const val CONFIRM_HATCH = 4
     }
 }
