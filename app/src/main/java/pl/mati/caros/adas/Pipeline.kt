@@ -89,6 +89,10 @@ object Pipeline {
     /** obowiązujący limit: teren (D-42/D-43) + znak B-33 do skrzyżowania (dostęp z dwóch wątków – synchronized) */
     private val limitLogic = pl.mati.caros.adas.core.LimitLogic()
     private val areaSigns = pl.mati.caros.adas.core.AreaSigns()
+    private val endSigns = pl.mati.caros.adas.core.EndSigns()
+    private val roadKind = pl.mati.caros.adas.core.RoadKind()
+    private var lastBlueLimit: pl.mati.caros.adas.core.BlueSign? = null
+    private var lastBlueAt = 0L
     private var areaFrame = 0
     private var signReader: SignReader? = null
     private val engine = AdasEngine()
@@ -178,13 +182,18 @@ object Pipeline {
                 )
             }
         }
-        signReader = SignReader { v ->
+        signReader = SignReader({ v ->
             val now = SystemClock.elapsedRealtime()
             if (limits.add(now, v)) {
                 val changed = synchronized(limitLogic) { limitLogic.onSign(now, v) }
                 if (changed && prefs.announceLimit) alerts.say("Ograniczenie $v")
             }
-        }
+        }, { v ->
+            // B-43 „STREFA” – liczba z napisu albo ostatnio odczytana ze znaku (zwykle 30)
+            val kmh = v ?: limits.limit ?: 30
+            val changed = synchronized(limitLogic) { if (limitLogic.zone == kmh) false else limitLogic.onZone(kmh) }
+            if (changed && prefs.announceLimit) alerts.say("Strefa $kmh")
+        })
         Ui.accent = prefs.accent
         speed = SpeedSource(app)
         alerts = AlertPlayer(app).apply { voice = prefs.voice }
@@ -703,6 +712,16 @@ object Pipeline {
             }
             // tablice obszaru zabudowanego: co 3. klatkę, a gdy widać kandydata – każdą (decydują ujęcia z bliska)
             if (prefs.signs && active != "") {
+                // koniec ograniczenia / koniec zakazów (B-34, B-42) – na zmianę z tablicami terenu
+                if (endSigns.tracking || areaFrame % 3 == 1) {
+                    endSigns.process(nv21, w, h, t0, c.yh.toInt())?.let {
+                        val changed = synchronized(limitLogic) { limitLogic.onEnd() }
+                        if (changed && prefs.announceLimit) {
+                            val now = synchronized(limitLogic) { limitLogic.current() }
+                            alerts.say("Koniec ograniczenia" + if (now != null) ", $now" else "")
+                        }
+                    }
+                }
                 if (areaSigns.tracking || areaFrame++ % 3 == 0) {
                     areaSigns.process(nv21, w, h, t0, c.yh.toInt())?.let { a ->
                         val changed = synchronized(limitLogic) { limitLogic.onArea(t0, a.sign) }
@@ -716,16 +735,31 @@ object Pipeline {
                     }
                 }
             }
+            // droga dwujezdniowa z ruchu aut (tylko prawdziwa jazda)
+            if (prefs.signs && active != "video" && active != "") {
+                if (roadKind.update(t0, dets, c, kmh)) synchronized(limitLogic) { limitLogic.onDual(roadKind.dual) }
+            }
             val limit = if (prefs.signs) synchronized(limitLogic) {
                 limitLogic.tick(t0, kmh, if (active == "video") null else speed.bearing)
                 limitLogic.current()
             } else null
             val area = if (prefs.signs) synchronized(limitLogic) { limitLogic.area } else null
+            val limitNote = if (prefs.signs) synchronized(limitLogic) { limitLogic.source() }?.takeIf { it != "znak" && it != "teren zabudowany" } else null
             // droga: zakręty z linii pasa, oznakowanie poziome, niebieskie znaki
             val curve = if (cfg.curves) curves.update(t0, ln) else null
             val road = cfg.islands || cfg.crosswalks
             val marks = if (road) roadMarks.process(nv21, w, h, c, t0, kmh, listOfNotNull(ln.left, ln.right)) else emptyList()
-            val sign = if (road) blueSigns.process(nv21, w, h) else null
+            val blue = if (road || prefs.signs) blueSigns.process(nv21, w, h) else null
+            // autostrada / ekspresowa / strefa zamieszkania – do limitu, raz na znak
+            if (prefs.signs && blue != null && blue.sign.forLimit && (blue.sign != lastBlueLimit || t0 - lastBlueAt > 30_000L)) {
+                lastBlueLimit = blue.sign; lastBlueAt = t0
+                val changed = synchronized(limitLogic) { limitLogic.onBlue(blue.sign) }
+                if (changed && prefs.announceLimit) {
+                    val now = synchronized(limitLogic) { limitLogic.current() }
+                    alerts.say(blue.sign.label + if (now != null) ", $now" else "")
+                }
+            }
+            val sign = if (road && blue?.sign?.forLimit == false) blue else null
             val st = engine.update(t0, kmh, ln, dets, c, cfg, limit, curve, marks, sign)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
             if (active != "video") {
@@ -738,7 +772,7 @@ object Pipeline {
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }
             val src = if (active == "video") "TEST" else speed.source
             val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0, limit,
-                town = area == pl.mati.caros.adas.core.LimitLogic.Area.TOWN)
+                town = area == pl.mati.caros.adas.core.LimitLogic.Area.TOWN, limitNote = limitNote)
             lastFrame = f
             viewer?.onFrame(f)
             broadcast(f, force = st.fired.isNotEmpty())

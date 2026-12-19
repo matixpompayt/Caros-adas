@@ -11,6 +11,16 @@ enum class BlueSign(val label: String) {
     KEEP_LEFT("Wysepka – omiń z lewej"),     // C-10
     ROUNDABOUT("Rondo"),                     // C-12
     CROSSING("Przejście dla pieszych"),      // D-6
+    // znaki zmieniające ograniczenie prędkości (tylko do logiki limitu, bez ostrzeżeń)
+    EXPRESSWAY("Droga ekspresowa"),          // D-7
+    EXPRESSWAY_END("Koniec drogi ekspresowej"), // D-8
+    MOTORWAY("Autostrada"),                  // D-9
+    MOTORWAY_END("Koniec autostrady"),       // D-10
+    LIVING("Strefa zamieszkania"),           // D-40
+    LIVING_END("Koniec strefy zamieszkania"), // D-41
+    ;
+    /** znak zmienia ograniczenie prędkości (D-7…D-10, D-40/D-41) */
+    val forLimit get() = ordinal >= EXPRESSWAY.ordinal
 }
 
 data class BlueHit(val sign: BlueSign, val left: Int, val top: Int, val right: Int, val bottom: Int, val score: Float) {
@@ -78,10 +88,11 @@ class BlueSigns {
             val bw = maxX - minX + 1; val bh = maxY2 - minY + 1
             if (bw < MIN_PX || bh < MIN_PX || bw > w / 4 || bh > h / 3) continue
             val ar = bw.toFloat() / bh
-            if (ar < 0.7f || ar > 1.4f) continue
+            if (ar < 0.5f || ar > 1.4f) continue
             val fill = cnt.toFloat() / (bw * bh)
-            if (fill < 0.3f || fill > 0.95f) continue
-            classify(nv21, w, h, minX, minY, maxX, maxY2)?.let { out += it }
+            if (fill < 0.15f || fill > 0.95f) continue   // pionowa D-40: biały kwadrat zajmuje większość
+            val hit = if (ar >= 0.7f && fill >= 0.3f) classify(nv21, w, h, minX, minY, maxX, maxY2) else null
+            (hit ?: if (ar <= 0.85f) portrait(nv21, w, h, minX, minY, maxX, maxY2) else null)?.let { out += it }
         }
         return out
     }
@@ -126,18 +137,121 @@ class BlueSigns {
         var whiteSum = 0f; var cells = 0
         for (i in grid.indices) { if (cnt[i] > 0f) { grid[i] /= cnt[i]; whiteSum += grid[i]; cells++ } }
         val wf = if (cells == 0) 0f else whiteSum / cells
-        val use = if (round) DISC_CELLS else ALL_CELLS
+        // znak „koniec” (D-8, D-10): czerwony pas zasłania część symbolu – porównujemy bez komórek pasa
+        val striped = square && redDiag(nv21, w, h, x0, y0, x1, y1) > 0.25f
+        val use = if (round) DISC_CELLS else if (striped) NO_DIAG_CELLS else ALL_CELLS
         if (wf < 0.06f || wf > 0.6f) return null
+        // najpierw zwykłe znaki (nakazy, przejście) – jak dotąd
         var best: Tpl? = null; var bestS = -1f; var second = -1f
         for (t in TEMPLATES) {
             if (t.square != square) continue
             val s = ncc(grid, t.g, use)
             if (s > bestS) { second = bestS; bestS = s; best = t } else if (s > second) second = s
         }
+        val normalBest = bestS
+        // D-9/D-7 też biorą udział jako „nie zgłaszaj” – żeby z daleka nie wyszło z nich przejście (D-6)
+        if (square) for (t in LIMIT_TEMPLATES) {
+            val s = ncc(grid, t.g, use)
+            if (s > bestS) { second = bestS; bestS = s; best = NEG } else if (s > second) second = s
+        }
+        // znaki autostrady / ekspresowej osobno i ostrzej (zmieniają limit na 120/140; z daleka D-9 myli się z D-6)
+        if (square && bw >= 22) {
+            var lb: Tpl? = null; var lbS = -1f
+            for (t in LIMIT_TEMPLATES) { val s = ncc(grid, t.g, use); if (s > lbS) { lbS = s; lb = t } }
+            val l = lb?.sign
+            if (l != null && lbS >= (if (striped) 0.62f else 0.7f) && lbS - normalBest >= 0.1f && !embedded(nv21, w, h, x0, y0, x1, y1)) {
+                val s2 = if (!striped) l else if (l == BlueSign.MOTORWAY) BlueSign.MOTORWAY_END else BlueSign.EXPRESSWAY_END
+                return BlueHit(s2, x0, y0, x1 + 1, y1 + 1, lbS)
+            }
+        }
         val b = best ?: return null
         val sign = b.sign ?: return null              // znak, którego nie zgłaszamy (prosto, skręt…)
         if (bestS < MIN_NCC || bestS - second < 0.06f) return null
         return BlueHit(sign, x0, y0, x1 + 1, y1 + 1, bestS)
+    }
+
+    /**
+     * D-40 / D-41: niebieski prostokąt pionowy, w górnej części biały kwadrat z obrazkiem (dom, ludzie),
+     * u dołu pas niebieski. D-41 – to samo z czerwonym pasem ukośnie. D-3 (jednokierunkowa) ma tylko
+     * strzałkę – w górze mało bieli, strzałka schodzi na dół.
+     */
+    private fun portrait(nv21: ByteArray, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int): BlueHit? {
+        val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
+        if (bw < MIN_PX) return null
+        var blueY = 0L; var nb = 0
+        for (yy in y0..y1) for (xx in x0..x1) if (mask[yy * w + xx].toInt() != 0) { blueY += nv21[yy * w + xx].toInt() and 0xFF; nb++ }
+        if (nb == 0) return null
+        val bgY = (blueY / nb).toInt()
+        val frame = w * h
+        var upW = 0; var upN = 0; var loW = 0; var loN = 0; var edW = 0; var edN = 0
+        var tW = 0; var tN = 0; var mW = 0; var mN = 0; var lW = 0; var lN = 0; var rW = 0; var rN = 0
+        for (yy in y0..y1) for (xx in x0..x1) {
+            val fy = (yy - y0 + 0.5f) / bh; val fx = (xx - x0 + 0.5f) / bw
+            val yv = nv21[yy * w + xx].toInt() and 0xFF
+            val uvi = frame + (yy shr 1) * w + (xx and 1.inv())
+            val v = (nv21[uvi].toInt() and 0xFF) - 128
+            val u = (nv21[uvi + 1].toInt() and 0xFF) - 128
+            val white = yv > bgY + 45 && abs(u) < 28 && abs(v) < 28
+            val wi = if (white) 1 else 0
+            if (fy in 0.1f..0.6f && fx in 0.15f..0.85f) { upW += wi; upN++ }
+            if (fy > 0.82f && fx in 0.15f..0.85f) { loW += wi; loN++ }
+            if ((fx < 0.06f || fx > 0.94f) && fy in 0.2f..0.8f) { edW += wi; edN++ }
+            // brzegi białego kwadratu: górny pas, dolny pas, lewy i prawy bok – w D-40 wszędzie biało,
+            // w „P” (parking) prawy dół litery i dół są niebieskie
+            if (fy in 0.08f..0.2f && fx in 0.15f..0.85f) { tW += wi; tN++ }
+            if (fy in 0.48f..0.6f && fx in 0.15f..0.85f) { mW += wi; mN++ }
+            if (fx in 0.12f..0.24f && fy in 0.12f..0.6f) { lW += wi; lN++ }
+            if (fx in 0.76f..0.88f && fy in 0.12f..0.6f) { rW += wi; rN++ }
+        }
+        if (upN == 0 || loN == 0 || edN == 0) return null
+        val up = upW.toFloat() / upN; val lo = loW.toFloat() / loN; val ed = edW.toFloat() / edN
+        val fT = tW.toFloat() / tN.coerceAtLeast(1); val fM = mW.toFloat() / mN.coerceAtLeast(1)
+        val fL = lW.toFloat() / lN.coerceAtLeast(1); val fR = rW.toFloat() / rN.coerceAtLeast(1)
+        if (up < 0.5f || up > 0.95f || lo > 0.15f || ed > 0.3f) return null
+        if (minOf(fT, fM, fL, fR) < 0.4f) return null
+        val end = redDiag(nv21, w, h, x0, y0, x1, y1) > 0.25f
+        return BlueHit(if (end) BlueSign.LIVING_END else BlueSign.LIVING, x0, y0, x1 + 1, y1 + 1, up)
+    }
+
+    /** udział czerwonych pikseli wzdłuż przekątnej lewy dół → prawy góra (pas „koniec”) */
+    private fun redDiag(nv21: ByteArray, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int): Float {
+        val frame = w * h
+        var hit = 0; var n = 0
+        val steps = maxOf(10, x1 - x0)
+        for (k in 1 until steps) {
+            val t = k / steps.toFloat()
+            if (t < 0.15f || t > 0.85f) continue
+            val px = (x0 + (x1 - x0) * t).toInt()
+            val py = (y1 - (y1 - y0) * t).toInt()
+            n++
+            var any = false
+            val tol = maxOf(1, (y1 - y0) / 12)
+            for (dy in -tol..tol) {
+                val yy = (py + dy).coerceIn(0, h - 1)
+                val uvi = frame + (yy shr 1) * w + (px and 1.inv())
+                val v = (nv21[uvi].toInt() and 0xFF) - 128
+                val u = (nv21[uvi + 1].toInt() and 0xFF) - 128
+                if (v > 22 && v > u + 30) { any = true; break }
+            }
+            if (any) hit++
+        }
+        return if (n == 0) 0f else hit.toFloat() / n
+    }
+
+    /** wokół znaku tło tablicy kierunkowej (zieleń / błękit) – znak jest jej częścią */
+    private fun embedded(nv21: ByteArray, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int): Boolean {
+        val m = maxOf(3, (x1 - x0) / 3)
+        val frame = w * h
+        var board = 0; var n = 0
+        for (yy in (y0 - m).coerceAtLeast(0)..(y1 + m).coerceAtMost(h - 1) step 2) for (xx in (x0 - m).coerceAtLeast(0)..(x1 + m).coerceAtMost(w - 1) step 2) {
+            if (xx in x0..x1 && yy in y0..y1) continue
+            val uvi = frame + (yy shr 1) * w + (xx and 1.inv())
+            val v = (nv21[uvi].toInt() and 0xFF) - 128
+            val u = (nv21[uvi + 1].toInt() and 0xFF) - 128
+            n++
+            if ((v < -25 && abs(u) < 25) || (u > 24 && v < 0)) board++
+        }
+        return n > 0 && board > n * 0.35f
     }
 
     /** korelacja znormalizowana po komórkach [use] */
@@ -160,6 +274,8 @@ class BlueSigns {
         /** wnętrze koła (u²+v² w jednostkach ramki) */
         const val DISC2 = 0.72f
         private val ALL_CELLS = IntArray(G * G) { it }
+        /** bez pasa od lewego dołu do prawego góry */
+        private val NO_DIAG_CELLS = (0 until G * G).filter { i -> abs(i % G + i / G - (G - 1)) > 1 }.toIntArray()
         private val DISC_CELLS = (0 until G * G).filter { i ->
             val u = -1f + 2f * (i % G + 0.5f) / G; val v = -1f + 2f * (i / G + 0.5f) / G
             u * u + v * v <= DISC2
@@ -206,6 +322,28 @@ class BlueSigns {
         }
 
         private fun inDisc(u: Float, v: Float) = u * u + v * v < DISC2
+
+        /** znaki zmieniające limit (porównywane osobno, z ostrzejszym progiem) */
+        private val NEG = Tpl(null, true, FloatArray(G * G))
+        private val LIMIT_TEMPLATES: List<Tpl> = listOf(
+            // D-9 autostrada: kładka (poziomy pas u góry) nad dwiema jezdniami zbiegającymi się w głąb
+            tpl(BlueSign.MOTORWAY, true) { u, v ->
+                val bridge = v in -0.62f..-0.4f && abs(u) < 0.78f
+                val road = v in -0.32f..0.78f && run {
+                    val half = 0.18f + (v + 0.32f) / 1.1f * 0.55f   // szerokość jezdni rośnie ku dołowi
+                    val gap = 0.03f + (v + 0.32f) / 1.1f * 0.08f    // pas zieleni na środku
+                    abs(u) < half && abs(u) > gap
+                }
+                bridge || road
+            },
+            // D-7 droga ekspresowa: samochód od przodu (kabina, nadwozie, koła)
+            tpl(BlueSign.EXPRESSWAY, true) { u, v ->
+                val cabin = v in -0.5f..-0.08f && abs(u) < 0.35f + (v + 0.5f) * 0.55f && !(v in -0.42f..-0.16f && abs(u) < 0.25f + (v + 0.42f) * 0.5f)
+                val body = v in -0.08f..0.4f && abs(u) < 0.66f && !(v in 0.05f..0.2f && abs(abs(u) - 0.42f) < 0.12f)
+                val wheels = v in 0.4f..0.62f && abs(abs(u) - 0.45f) < 0.13f
+                cabin || body || wheels
+            },
+        )
 
         private val TEMPLATES: List<Tpl> = listOf(
             // C-9: strzałka w dół w prawo

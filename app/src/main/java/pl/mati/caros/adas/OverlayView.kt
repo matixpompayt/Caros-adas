@@ -38,6 +38,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         val limit: Int? = null,
         /** jesteśmy w obszarze zabudowanym (po D-42) */
         val town: Boolean = false,
+        /** skąd limit, gdy nie ze znaku ani z terenu zabudowanego: „autostrada”, „strefa”… */
+        val limitNote: String? = null,
     )
 
     @Volatile var frame: Frame? = null
@@ -85,8 +87,8 @@ class OverlayView(ctx: Context) : View(ctx) {
             pill(c, notice, width - 24 * dp - tx.measureText(notice) - 24 * dp, 24 * dp, Ui.accent, 15f)
         }
         limitNow = f?.limit
-        f?.limit?.let { drawLimit(c, it, f.speedKmh, f.town) }
-        f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null, f.limit != null && f.town) }
+        f?.limit?.let { drawLimit(c, it, f.speedKmh, f.town, f.limitNote) }
+        f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null, f.limit != null && (f.town || f.limitNote != null)) }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
     }
@@ -372,7 +374,7 @@ class OverlayView(ctx: Context) : View(ctx) {
     private var limitNow: Int? = null
 
     /** znak ograniczenia w prawym górnym rogu (czerwony, gdy jedziesz szybciej) */
-    private fun drawLimit(c: Canvas, v: Int, kmh: Float?, town: Boolean) {
+    private fun drawLimit(c: Canvas, v: Int, kmh: Float?, town: Boolean, note: String? = null) {
         val r = 38 * dp
         val cx = width - 24 * dp - r
         val cy = (if (notice.isNotEmpty()) 76 else 24) * dp + r
@@ -385,6 +387,10 @@ class OverlayView(ctx: Context) : View(ctx) {
         tx.typeface = Ui.NUM; tx.textAlign = Paint.Align.CENTER; tx.color = android.graphics.Color.BLACK
         tx.textSize = (if (v >= 100) 28 else 34) * sp
         c.drawText("$v", cx, cy + tx.textSize * 0.36f, tx)
+        if (!town && note != null) {
+            tx.typeface = Ui.BODY; tx.textSize = 12 * sp; tx.color = Ui.TEXT
+            c.drawText(note, cx, cy + r + 18 * dp, tx)
+        }
         if (town) {
             // mała tablica D-42 pod znakiem: biały prostokąt z sylwetką
             val bw = r * 1.3f; val bh = bw / 1.6f
