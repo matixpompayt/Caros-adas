@@ -86,6 +86,10 @@ object Pipeline {
     var loop: LoopRecorder? = null
         private set
     private val limits = pl.mati.caros.adas.core.SpeedLimitTracker()
+    /** obowiązujący limit: teren (D-42/D-43) + znak B-33 do skrzyżowania (dostęp z dwóch wątków – synchronized) */
+    private val limitLogic = pl.mati.caros.adas.core.LimitLogic()
+    private val areaSigns = pl.mati.caros.adas.core.AreaSigns()
+    private var areaFrame = 0
     private var signReader: SignReader? = null
     private val engine = AdasEngine()
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "adas").apply { priority = Thread.MAX_PRIORITY - 1 } }
@@ -175,7 +179,11 @@ object Pipeline {
             }
         }
         signReader = SignReader { v ->
-            if (limits.add(SystemClock.elapsedRealtime(), v) && prefs.announceLimit) alerts.say("Ograniczenie $v")
+            val now = SystemClock.elapsedRealtime()
+            if (limits.add(now, v)) {
+                val changed = synchronized(limitLogic) { limitLogic.onSign(now, v) }
+                if (changed && prefs.announceLimit) alerts.say("Ograniczenie $v")
+            }
         }
         Ui.accent = prefs.accent
         speed = SpeedSource(app)
@@ -693,7 +701,26 @@ object Pipeline {
             if (prefs.signs && active != "") {
                 SignFinder.find(nv21, w, h).firstOrNull()?.let { cand -> signReader?.submit(nv21, w, h, cand) }
             }
-            val limit = if (prefs.signs) limits.current(t0) else null
+            // tablice obszaru zabudowanego: co 3. klatkę, a gdy widać kandydata – każdą (decydują ujęcia z bliska)
+            if (prefs.signs && active != "") {
+                if (areaSigns.tracking || areaFrame++ % 3 == 0) {
+                    areaSigns.process(nv21, w, h, t0, c.yh.toInt())?.let { a ->
+                        val changed = synchronized(limitLogic) { limitLogic.onArea(t0, a.sign) }
+                        if (prefs.announceLimit) {
+                            val now = synchronized(limitLogic) { limitLogic.current() }
+                            alerts.say(when (a.sign) {
+                                pl.mati.caros.adas.core.AreaSign.TOWN -> "Teren zabudowany" + if (changed && now != null) ", $now" else ""
+                                pl.mati.caros.adas.core.AreaSign.TOWN_END -> "Koniec terenu zabudowanego" + if (changed && now != null) ", $now" else ""
+                            })
+                        }
+                    }
+                }
+            }
+            val limit = if (prefs.signs) synchronized(limitLogic) {
+                limitLogic.tick(t0, kmh, if (active == "video") null else speed.bearing)
+                limitLogic.current()
+            } else null
+            val area = if (prefs.signs) synchronized(limitLogic) { limitLogic.area } else null
             // droga: zakręty z linii pasa, oznakowanie poziome, niebieskie znaki
             val curve = if (cfg.curves) curves.update(t0, ln) else null
             val road = cfg.islands || cfg.crosswalks
@@ -710,7 +737,8 @@ object Pipeline {
             fpsN++
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }
             val src = if (active == "video") "TEST" else speed.source
-            val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0, limit)
+            val f = OverlayView.Frame(c, ln, dets, st, kmh, src, fps, SystemClock.elapsedRealtime() - t0, limit,
+                town = area == pl.mati.caros.adas.core.LimitLogic.Area.TOWN)
             lastFrame = f
             viewer?.onFrame(f)
             broadcast(f, force = st.fired.isNotEmpty())
@@ -757,6 +785,7 @@ object Pipeline {
             .putExtra("test", active == "video")
             .putExtra("night", night)
             .putExtra("limit", f?.limit ?: 0)
+            .putExtra("town", f?.town == true)
             .putExtra("camRec", loop?.active == true)
             .putExtra("camSd", true)
             .putExtra("lockedAt", lastLockAt)

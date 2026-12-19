@@ -106,17 +106,16 @@ class SpeedLimitTracker {
     var setAt = 0L
         private set
 
-    /** zwraca true, gdy właśnie zmieniło się ograniczenie */
+    /** zwraca true, gdy odczyt jest potwierdzony (ta sama liczba ≥ 2 razy w ciągu 4 s) */
     @Synchronized
     fun add(tMs: Long, value: Int): Boolean {
         if (value !in VALID) return false
         reads.addLast(tMs to value)
         while (reads.isNotEmpty() && tMs - reads.first().first > 4000) reads.removeFirst()
-        if (reads.count { it.second == value } >= 2 && limit != value) {
+        if (reads.count { it.second == value } >= 2) {
             limit = value; setAt = tMs
             return true
         }
-        if (limit == value) setAt = tMs
         return false
     }
 

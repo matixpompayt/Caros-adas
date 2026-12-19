@@ -26,12 +26,16 @@ class SpeedSource(private val ctx: Context) {
     @Volatile private var obdChangedAt = 0L
     @Volatile private var gpsKmh = 0f
     @Volatile private var gpsAt = 0L
+    @Volatile private var gpsBearing = 0f
+    @Volatile private var bearingAt = 0L
 
     private val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
     private val gps = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (l.hasSpeed()) { gpsKmh = l.speed * 3.6f; gpsAt = SystemClock.elapsedRealtime() }
+            // kierunek jazdy tylko przy ruchu (na postoju GPS kręci kierunkiem losowo)
+            if (l.hasBearing() && l.hasSpeed() && l.speed > 2.5f) { gpsBearing = l.bearing; bearingAt = SystemClock.elapsedRealtime() }
         }
         @Deprecated("API < 29")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -56,6 +60,10 @@ class SpeedSource(private val ctx: Context) {
             fresh(obdAt) && frozen() -> "OBD stoi"
             else -> "—"
         }
+
+    /** kierunek jazdy z GPS (stopnie) albo null – do wykrywania skrętu na skrzyżowaniu */
+    val bearing: Float?
+        get() = if (fresh(bearingAt)) gpsBearing else null
 
     /** km/h albo null gdy brak świeżych danych */
     val kmh: Float?

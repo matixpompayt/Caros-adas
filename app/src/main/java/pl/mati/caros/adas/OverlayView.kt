@@ -36,6 +36,8 @@ class OverlayView(ctx: Context) : View(ctx) {
         val fps: Float,
         val procMs: Long,
         val limit: Int? = null,
+        /** jesteśmy w obszarze zabudowanym (po D-42) */
+        val town: Boolean = false,
     )
 
     @Volatile var frame: Frame? = null
@@ -83,7 +85,7 @@ class OverlayView(ctx: Context) : View(ctx) {
             pill(c, notice, width - 24 * dp - tx.measureText(notice) - 24 * dp, 24 * dp, Ui.accent, 15f)
         }
         limitNow = f?.limit
-        f?.limit?.let { drawLimit(c, it, f.speedKmh) }
+        f?.limit?.let { drawLimit(c, it, f.speedKmh, f.town) }
         f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null) }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
@@ -370,7 +372,7 @@ class OverlayView(ctx: Context) : View(ctx) {
     private var limitNow: Int? = null
 
     /** znak ograniczenia w prawym górnym rogu (czerwony, gdy jedziesz szybciej) */
-    private fun drawLimit(c: Canvas, v: Int, kmh: Float?) {
+    private fun drawLimit(c: Canvas, v: Int, kmh: Float?, town: Boolean) {
         val r = 38 * dp
         val cx = width - 24 * dp - r
         val cy = (if (notice.isNotEmpty()) 76 else 24) * dp + r
@@ -383,6 +385,25 @@ class OverlayView(ctx: Context) : View(ctx) {
         tx.typeface = Ui.NUM; tx.textAlign = Paint.Align.CENTER; tx.color = android.graphics.Color.BLACK
         tx.textSize = (if (v >= 100) 28 else 34) * sp
         c.drawText("$v", cx, cy + tx.textSize * 0.36f, tx)
+        if (town) {
+            // mała tablica D-42 pod znakiem: biały prostokąt z sylwetką
+            val bw = r * 1.3f; val bh = bw / 1.6f
+            val l = cx - bw / 2; val t = cy + r + 8 * dp
+            fill.color = android.graphics.Color.WHITE
+            c.drawRoundRect(l, t, l + bw, t + bh, 3 * dp, 3 * dp, fill)
+            stroke.color = android.graphics.Color.BLACK; stroke.strokeWidth = 1.5f * dp
+            c.drawRoundRect(l + 2 * dp, t + 2 * dp, l + bw - 2 * dp, t + bh - 2 * dp, 2 * dp, 2 * dp, stroke)
+            fill.color = android.graphics.Color.BLACK
+            val base = t + bh * 0.78f; val u = bw / 20f
+            val sky = floatArrayOf(4f, 0.25f, 5f, 0.35f, 6f, 0.75f, 7f, 0.35f, 9f, 0.3f, 11f, 0.42f, 13f, 0.3f, 15f, 0.5f, 16f, 0.3f)
+            var x = l + 3 * u
+            var k = 0
+            while (k < sky.size) {
+                val nx = l + sky[k] * u
+                c.drawRect(x, base - bh * sky[k + 1], nx, base, fill)
+                x = nx; k += 2
+            }
+        }
         tx.textAlign = Paint.Align.LEFT
     }
 

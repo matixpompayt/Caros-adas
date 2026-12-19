@@ -102,7 +102,7 @@ class SettingsPanel(
             toggle(it, "Zielone światło – ruszaj", p::greenLight)
         }
         section("Znaki", "Kamera czyta ograniczenia prędkości (czerwone koło z liczbą) i znak STOP. Ograniczenie obowiązuje do następnego znaku.") {
-            toggle(it, "Rozpoznawanie znaków", p::signs)
+            toggle(it, "Rozpoznawanie znaków (ograniczenia, teren zabudowany)", p::signs)
             toggle(it, "Mów nowe ograniczenie", p::announceLimit)
             toggle(it, "Ostrzegaj przy przekroczeniu", p::speeding)
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
