@@ -77,6 +77,10 @@ object Pipeline {
     val calibRunning get() = calib.running || bonnet.running
     private val bonnet = pl.mati.caros.adas.core.BonnetCalib()
     private val fovCalib = pl.mati.caros.adas.core.FovCalib()
+    /** sprawdzanie maski w tle (w dzień, od 30 km/h) – co 5 min; zmiana dopiero gdy dwa pomiary się zgadzają */
+    private val bonnetAuto = pl.mati.caros.adas.core.BonnetCalib()
+    private var bonnetAutoNext = 0L
+    private var bonnetAutoLast: Float? = null
     private var trips: TripRecorder? = null
     /** nagrywanie w pętli z kamery telefonu */
     var loop: LoopRecorder? = null
@@ -641,13 +645,42 @@ object Pipeline {
                 }
             }
 
+            if (prefs.autoBonnet && active != "video" && !calib.running && !bonnet.running && !night) {
+                val v = speed.kmh
+                if (!bonnetAuto.running && t0 >= bonnetAutoNext && v != null && v >= 30f) bonnetAuto.start()
+                if (bonnetAuto.running && v != null) {
+                    bonnetAuto.feed(nv21, w, h, v)
+                    if (!bonnetAuto.running) {
+                        bonnetAutoNext = t0 + 5 * 60_000L
+                        val r = bonnetAuto.result?.takeIf { it < 0.99f }
+                        val last = bonnetAutoLast
+                        if (r != null && last != null && kotlin.math.abs(r - last) < 0.01f && kotlin.math.abs(r - prefs.bonnet) > 0.012f) {
+                            val nb = Math.round((r + last) / 2f * 1000f) / 1000f
+                            prefs.bonnet = nb
+                            cfgDirty = true
+                            setNotice("Krawędź maski poprawiona automatycznie: %.3f".format(java.util.Locale.US, nb))
+                        }
+                        bonnetAutoLast = r
+                    }
+                }
+            } else if (bonnetAuto.running) bonnetAuto.cancel()
+
             if (calib.running || bonnet.running) {
                 // najpierw maska (z ruchu obrazu), równolegle horyzont (z linii pasa)
+                val wasB = bonnet.running
                 bonnet.feed(nv21, w, h, kmh)?.let { prefs.bonnet = it; cfgDirty = true }
-                val nh = calib.feed(ln, kmh)
-                if (nh != null) { calibHorizon = nh; cfgDirty = true }
-                if (!calib.running && calibHorizon > 0f) {
-                    calib.result?.let { prefs.horizon = it }
+                if (wasB && !bonnet.running && bonnet.result == null)
+                    setNotice(if (bonnet.tooDark) "Za ciemno na znalezienie maski – zostaje %.3f. Powtórz kalibrację w dzień.".format(java.util.Locale.US, prefs.bonnet)
+                              else "Nie znalazłem pewnie krawędzi maski – zostaje %.3f".format(java.util.Locale.US, prefs.bonnet))
+                val wasC = calib.running
+                val nh = calib.feed(ln, c, kmh, t0)
+                if (nh != null && calib.running) { calibHorizon = nh; cfgDirty = true }
+                if (wasC && !calib.running) {
+                    val r = calib.result
+                    if (r != null) {
+                        prefs.horizon = r
+                        setNotice("Horyzont ustawiony: %.3f".format(java.util.Locale.US, r))
+                    } else setNotice("Kalibracja horyzontu: za mało prostej drogi z liniami – bez zmian")
                     calibHorizon = -1f
                     cfgDirty = true
                 }

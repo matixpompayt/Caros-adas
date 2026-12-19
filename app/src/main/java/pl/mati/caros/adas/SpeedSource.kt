@@ -22,6 +22,8 @@ class SpeedSource(private val ctx: Context) {
 
     @Volatile private var obdKmh = 0f
     @Volatile private var obdAt = 0L
+    /** kiedy wartość z CAR OS ostatnio się zmieniła – zamrożona prędkość (np. zawieszony adapter) */
+    @Volatile private var obdChangedAt = 0L
     @Volatile private var gpsKmh = 0f
     @Volatile private var gpsAt = 0L
 
@@ -39,25 +41,43 @@ class SpeedSource(private val ctx: Context) {
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            obdKmh = i.getFloatExtra("kmh", i.getIntExtra("kmh", 0).toFloat())
-            obdAt = SystemClock.elapsedRealtime()
+            val v = i.getFloatExtra("kmh", i.getIntExtra("kmh", 0).toFloat())
+            val now = SystemClock.elapsedRealtime()
+            if (v != obdKmh || obdChangedAt == 0L) obdChangedAt = now
+            obdKmh = v
+            obdAt = now
         }
     }
 
     val source: String
         get() = when {
-            fresh(obdAt) -> "OBD"
-            fresh(gpsAt) -> "GPS"
+            obdOk() -> "OBD"
+            fresh(gpsAt) -> if (fresh(obdAt)) "GPS (OBD stoi)" else "GPS"
+            fresh(obdAt) && frozen() -> "OBD stoi"
             else -> "—"
         }
 
     /** km/h albo null gdy brak świeżych danych */
     val kmh: Float?
         get() = when {
-            fresh(obdAt) -> obdKmh
+            obdOk() -> obdKmh
             fresh(gpsAt) -> gpsKmh
             else -> null
         }
+
+    /**
+     * Prędkość z CAR OS przychodzi, ale potrafi „zamarznąć” (na nagraniach: 0 km/h przez 12 minut jazdy,
+     * potem 56 km/h przez 3 minuty). Taką odrzucamy:
+     *  - stoi ≥ 15 s, a GPS w tym czasie pokazuje coś innego (różnica > 12 km/h),
+     *  - albo stoi ≥ 90 s na wartości > 0 (tak równo nie da się jechać – nawet na tempomacie skacze o 1).
+     */
+    private fun obdOk(): Boolean = fresh(obdAt) && !frozen()
+
+    private fun frozen(): Boolean {
+        val still = SystemClock.elapsedRealtime() - obdChangedAt
+        if (still >= 15_000L && fresh(gpsAt) && kotlin.math.abs(gpsKmh - obdKmh) > 12f) return true
+        return still >= 90_000L && obdKmh > 0f
+    }
 
     private fun fresh(t: Long) = t > 0 && SystemClock.elapsedRealtime() - t < 3000
 

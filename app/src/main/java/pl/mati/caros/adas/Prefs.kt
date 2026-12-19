@@ -25,6 +25,7 @@ class Prefs(ctx: Context) {
     var hfov by f("hfov", 100f)             // poziomy kąt widzenia kamery [°]
     /** kąt widzenia liczony sam z ruchu kresek i prędkości z auta */
     var autoFov by b("autoFov", true)
+    var autoBonnet by b("autoBonnet", true)
     var camHeight by f("camHeight", 1.35f)  // wysokość kamery nad drogą [m]
     var camOffset by f("camOffset", 0f)     // przesunięcie kamery w prawo od środka auta [m]
 

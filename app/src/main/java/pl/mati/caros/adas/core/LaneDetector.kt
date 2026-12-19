@@ -15,13 +15,20 @@ import kotlin.random.Random
  */
 class LaneDetector {
 
-    class Result(val left: LaneLine?, val right: LaneLine?, val points: List<Pt>)
+    /**
+     * [leftFresh]/[rightFresh] – ile kolejnych klatek linia była dopasowana samodzielnie (bez kształtu
+     * pożyczonego od drugiej linii i bez przerw); po wygładzeniu dopiero po kilku takich klatkach kształt
+     * linii jest naprawdę zmierzony.
+     */
+    class Result(val left: LaneLine?, val right: LaneLine?, val points: List<Pt>, val leftFresh: Int = 0, val rightFresh: Int = 0)
 
     private var left: LaneLine? = null
     private var right: LaneLine? = null
     private var leftMiss = 99
     private var rightMiss = 99
     private var leftHits = 0
+    private var leftFresh = 0
+    private var rightFresh = 0
     private var rightHits = 0
     private val rnd = Random(7)
 
@@ -30,6 +37,7 @@ class LaneDetector {
 
     fun reset() {
         left = null; right = null; leftMiss = 99; rightMiss = 99; leftHits = 0; rightHits = 0
+        leftFresh = 0; rightFresh = 0
         history.clear()
     }
 
@@ -121,6 +129,8 @@ class LaneDetector {
             if (lw < 2.3f || lw > 4.9f) { nl = null; nr = null }
         }
 
+        leftFresh = if (nl != null && !nl.derived) leftFresh + 1 else 0
+        rightFresh = if (nr != null && !nr.derived) rightFresh + 1 else 0
         left = smooth(left, nl)
         right = smooth(right, nr)
         if (nl != null) { leftHits++; leftMiss = 0 } else leftMiss++
@@ -130,17 +140,17 @@ class LaneDetector {
         // zmiana pasa: linia przeszła na drugą stronę środka auta – zamienia stronę, po starej stronie szukamy nowej
         val l0 = left; val r0 = right
         if (l0 != null && l0.a > 0f) {
-            right = l0; rightHits = leftHits; rightMiss = 0
-            left = null; leftHits = 0; leftMiss = 0
+            right = l0; rightHits = leftHits; rightMiss = 0; rightFresh = 0
+            left = null; leftHits = 0; leftMiss = 0; leftFresh = 0
         } else if (r0 != null && r0.a < 0f) {
-            left = r0; leftHits = rightHits; leftMiss = 0
-            right = null; rightHits = 0; rightMiss = 0
+            left = r0; leftHits = rightHits; leftMiss = 0; leftFresh = 0
+            right = null; rightHits = 0; rightMiss = 0; rightFresh = 0
         }
 
         return Result(
             if (leftHits >= CONFIRM) left else null,
             if (rightHits >= CONFIRM) right else null,
-            pts,
+            pts, leftFresh, rightFresh,
         )
     }
 
