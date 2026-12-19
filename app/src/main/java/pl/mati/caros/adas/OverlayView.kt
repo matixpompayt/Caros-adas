@@ -86,7 +86,7 @@ class OverlayView(ctx: Context) : View(ctx) {
         }
         limitNow = f?.limit
         f?.limit?.let { drawLimit(c, it, f.speedKmh, f.town) }
-        f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null) }
+        f?.state?.curve?.let { drawCurve(c, it, f.speedKmh, f.limit != null, f.limit != null && f.town) }
         f?.state?.let { drawAlert(c, it) }
         if (f != null && f.state.active.isNotEmpty()) postInvalidateOnAnimation()
     }
@@ -408,10 +408,10 @@ class OverlayView(ctx: Context) : View(ctx) {
     }
 
     /** karta zakrętu pod znakiem ograniczenia: kierunek, promień, zalecana prędkość */
-    private fun drawCurve(c: Canvas, cv: Curve, kmh: Float?, belowLimit: Boolean) {
+    private fun drawCurve(c: Canvas, cv: Curve, kmh: Float?, belowLimit: Boolean, belowTown: Boolean = false) {
         val w = 150 * dp; val h = 64 * dp
         val right = width - 24 * dp
-        val top = (if (notice.isNotEmpty()) 76 else 24) * dp + (if (belowLimit) 76 * dp + 12 * dp else 0f)
+        val top = (if (notice.isNotEmpty()) 76 else 24) * dp + (if (belowLimit) 76 * dp + 12 * dp else 0f) + (if (belowTown) 42 * dp else 0f)
         rect.set(right - w, top, right, top + h)
         val fast = kmh != null && kmh > cv.adviseKmh + 5
         fill.color = Ui.PANEL; c.drawRoundRect(rect, 20 * dp, 20 * dp, fill)
