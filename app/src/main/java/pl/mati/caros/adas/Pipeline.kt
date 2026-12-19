@@ -76,6 +76,7 @@ object Pipeline {
     val detectorInfo get() = detector?.info ?: "—"
     val calibRunning get() = calib.running || bonnet.running
     private val bonnet = pl.mati.caros.adas.core.BonnetCalib()
+    private val fovCalib = pl.mati.caros.adas.core.FovCalib()
     private var trips: TripRecorder? = null
     /** nagrywanie w pętli z kamery telefonu */
     var loop: LoopRecorder? = null
@@ -163,7 +164,7 @@ object Pipeline {
             l.overlay = {
                 if (!prefs.recStamp) null else LoopRecorder.Stamp(
                     speed.kmh, speed.source,
-                    "ADAS ${BuildConfig.VERSION_NAME} · kąt %.0f° · horyzont %.3f%s · maska %.3f · wys. %.2f m · przes. %.2f m".format(
+                    "ADAS ${BuildConfig.VERSION_NAME} · kąt %.1f°${if (prefs.autoFov) " (auto)" else ""} · horyzont %.3f%s · maska %.3f · wys. %.2f m · przes. %.2f m".format(
                         java.util.Locale.US, prefs.hfov, calibHorizon.takeIf { it > 0f } ?: prefs.horizon,
                         if (calibHorizon > 0f) " (auto)" else "", prefs.bonnet, prefs.camHeight, prefs.camOffset),
                 )
@@ -319,7 +320,7 @@ object Pipeline {
     private fun startVideoSource(uri: android.net.Uri) {
         startedSource = "video"
         setActive("video")
-        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset(); fovCalib.reset()
         setStatus("Test z filmu")
         val v = VideoSource(app, uri,
             sink = { data, w, h -> onVideoFrame(data, w, h) },
@@ -377,7 +378,7 @@ object Pipeline {
         val usb = app.getSystemService(Context.USB_SERVICE) as android.hardware.usb.UsbManager
         if (FvCamera.find(usb) == null) return false
         setActive("fv")
-        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset(); fovCalib.reset()
         setStatus("Kamera USB (FV)…")
         val c = FvCamera(app,
             sink = { data, w, h -> onFvFrame(data, w, h) },
@@ -516,7 +517,7 @@ object Pipeline {
         val o = owner ?: return
         if (phone?.running == true) return
         setActive("phone")
-        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
+        engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset(); fovCalib.reset()
         setStatus(detector?.error ?: "")
         val p = PhoneCamera(o, app, { onPhoneFrame(it) }, loop)
         phone = p
@@ -565,7 +566,7 @@ object Pipeline {
             h.previewSize?.let { frameW = it.width; frameH = it.height }
             usbSurface?.let { try { h.addSurface(it, false) } catch (_: Exception) {} }
             h.setFrameCallback(frameCallback, UVCCamera.PIXEL_FORMAT_NV21)
-            engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset()
+            engine.reset(); lanes.reset(); curves.reset(); roadMarks.reset(); blueSigns.reset(); fovCalib.reset()
             setStatus(detector?.error ?: "")
         }
 
@@ -628,6 +629,17 @@ object Pipeline {
             val kmhNow = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
             val ln = lanes.process(nv21, w, h, c, kmhNow, t0)
             val kmh = if (active == "video") prefs.testSpeed.takeIf { it >= 0f } else speed.kmh
+
+            // kąt widzenia sam z ruchu kresek i prędkości z auta (tylko prawdziwa jazda, nie test z filmu)
+            if (prefs.autoFov && active != "video" && !calib.running) {
+                fovCalib.update(nv21, w, h, c, ln, t0, speed.kmh)?.let { nh ->
+                    val v = Math.round(nh * 2f) / 2f
+                    prefs.hfov = v
+                    fovCalib.reset()
+                    cfgDirty = true
+                    setNotice("Kąt kamery ustawiony automatycznie: ${Math.round(v)}°")
+                }
+            }
 
             if (calib.running || bonnet.running) {
                 // najpierw maska (z ruchu obrazu), równolegle horyzont (z linii pasa)

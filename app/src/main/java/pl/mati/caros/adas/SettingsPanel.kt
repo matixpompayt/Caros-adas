@@ -83,6 +83,7 @@ class SettingsPanel(
             slider(it, "Horyzont", p::horizon, 0.25f, 0.75f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
             slider(it, "Początek maski", p::bonnet, 0.55f, 1.0f, 0.005f) { v -> "${(v * 100).roundToInt()}%" }
             slider(it, "Kąt widzenia (poziomo)", p::hfov, 50f, 160f, 1f) { v -> "${v.roundToInt()}°" }
+            toggle(it, "Kąt widzenia automatycznie (z kresek i prędkości)", p::autoFov)
             slider(it, "Wysokość kamery", p::camHeight, 0.8f, 2.2f, 0.01f) { v -> "${(v * 100).roundToInt()} cm" }
             slider(it, "Przesunięcie kamery (+ w prawo)", p::camOffset, -0.6f, 0.6f, 0.01f) { v -> "${(v * 100).roundToInt()} cm" }
         }
