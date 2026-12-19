@@ -30,6 +30,10 @@ class RoadMarks {
 
     fun reset() { hits.clear(); frames.clear() }
 
+    /** surowe (niepotwierdzone) przejście z ostatniej klatki – do testów */
+    var lastRaw: RoadMark? = null
+        private set
+
     /** potwierdzone oznakowanie w tej klatce (najbliższe każdego typu) */
     fun process(yPlane: ByteArray, w: Int, h: Int, cam: Cam, tMs: Long, speedKmh: Float?, lanes: List<LaneLine> = emptyList()): List<RoadMark> {
         laneLines = lanes
@@ -42,8 +46,23 @@ class RoadMarks {
             runsBy += if (m == null) emptyList() else runs(m)
             z += DZ
         }
+        // dalej niż 22 m pasma co 1 m zlewają się w jeden rząd obrazu – tam bierzemy kolejne rzędy obrazu
+        // (do ~50 m), żeby zebrę złapać 2–3 s przed przejściem, a nie 1 s (zgłoszenie: „jestem już na pasach”)
+        val far = ArrayList<Pair<Float, Array<Boolean>>>()
+        val farRuns = ArrayList<List<Run>>()
+        val yNear = cam.toImage(0f, Z1).y.roundToInt() - 1
+        val yFar = cam.toImage(0f, Z_FAR).y.roundToInt()
+        var py = yNear
+        while (py >= yFar && py > cam.yh + 2) {
+            val zz = cam.heightM * cam.f / (py - cam.yh)
+            val m = band(yPlane, w, h, cam, zz)
+            far += zz to (m ?: Array(N) { false })
+            farRuns += if (m == null) emptyList() else runs(m)
+            py--
+        }
         val found = ArrayList<RoadMark>()
-        crosswalk(bands, runsBy)?.let { found += it }
+        lastRaw = crosswalk(bands, runsBy) ?: crosswalk(far, farRuns, far = true)
+        lastRaw?.let { found += it }
         hatch(bands, runsBy)?.let { m -> if (lanes.none { abs(it.xAt(m.z) - m.x) < 0.5f && m.width < 1.2f }) found += m }
 
         // potwierdzanie w czasie (odległość przesuwamy o przejechaną drogę)
@@ -62,7 +81,7 @@ class RoadMarks {
                 // spójność: przewidywana odległość z najstarszego trafienia ±4 m
                 val (t0, m0) = q.first()
                 val pred = m0.z - v * (tMs - t0) / 1000f
-                if (abs(pred - cur.z) < 4f) out += cur
+                if (abs(pred - cur.z) < maxOf(4f, cur.z * 0.2f)) out += cur
             }
         }
         return out
@@ -73,15 +92,21 @@ class RoadMarks {
         val py = cam.toImage(0f, z).y.roundToInt()
         if (py <= cam.yh + 2 || py >= cam.yb - 1 || py >= h - 1) return null
         var valid = 0
+        var red = 0
+        val uvRow = w * h + (py shr 1) * w
         for (i in 0 until N) {
             val x = X0 + i * DX
             val px = cam.toImage(x, z).x.roundToInt()
             if (px < 1 || px >= w - 1) { prof[i] = -1; continue }
+            val v = (y[uvRow + (px and 1.inv())].toInt() and 0xFF) - 128
+            if (v > 30) red++
             val row = py * w
             prof[i] = ((y[row + px - 1].toInt() and 0xFF) + 2 * (y[row + px].toInt() and 0xFF) + (y[row + px + 1].toInt() and 0xFF)) / 4
             valid++
         }
         if (valid < N / 2) return null
+        // dużo czerwieni w rzędzie: biało-czerwone barierki / płot budowy (prążki jak zebra) – to nie jezdnia
+        if (red > valid * 0.12f) return null
         var n = 0
         for (i in 0 until N) if (prof[i] >= 0) sorted[n++] = prof[i]
         java.util.Arrays.sort(sorted, 0, n)
@@ -101,17 +126,20 @@ class RoadMarks {
     }
 
     /** zebra: periodyczne pasy wzdłuż drogi, przynajmniej w 2 kolejnych pasmach, w tych samych miejscach */
-    private fun crosswalk(bands: List<Pair<Float, Array<Boolean>>>, runsBy: List<List<Run>>): RoadMark? {
+    private fun crosswalk(bands: List<Pair<Float, Array<Boolean>>>, runsBy: List<List<Run>>, far: Boolean = false): RoadMark? {
         var prev: List<Run>? = null
         for (i in bands.indices) {
             val chain = zebraChain(runsBy[i])
             if (chain != null && prev != null) {
                 // wyrównanie z poprzednim pasmem: środki pasów w tych samych miejscach (±0,25 m)
-                val aligned = chain.count { r -> prev!!.any { abs(it.c - r.c) < 0.25f } }
+                val tol = if (far) 0.35f else 0.25f
+                val aligned = chain.count { r -> prev!!.any { abs(it.c - r.c) < tol } }
                 if (aligned >= 3) {
                     val x0 = chain.first().x0; val x1 = chain.last().x1
-                    // musi przecinać naszą drogę
-                    if (x0 < 1.0f && x1 > -1.0f) return RoadMark(MarkType.CROSSWALK, (x0 + x1) / 2f, bands[i].first - DZ, x1 - x0)
+                    // musi przecinać naszą drogę (z daleka środek często zasłania auto przed nami – wystarczy,
+                    // że pasy sięgają do naszego albo sąsiedniego pasa)
+                    val reach = if (far) 2.5f else 1.0f
+                    if (x0 < reach && x1 > -reach) return RoadMark(MarkType.CROSSWALK, (x0 + x1) / 2f, if (far) bands[i - 1].first else bands[i].first - DZ, x1 - x0)
                 }
             }
             prev = chain
@@ -190,6 +218,8 @@ class RoadMarks {
         const val N = 101                // −5 … +5 m
         const val Z0 = 5f
         const val Z1 = 22f
+        /** najdalej szukamy zebry (rzędy obrazu) */
+        const val Z_FAR = 50f
         const val DZ = 1f
         const val THR = 24
         const val WINDOW_MS = 1000L
