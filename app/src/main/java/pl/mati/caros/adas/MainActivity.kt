@@ -139,6 +139,7 @@ class MainActivity : AppCompatActivity() {
             onPickVideo = { pickVideo.launch(arrayOf("video/*")) }
             onOpenRecordings = { startActivity(Intent(this@MainActivity, RecordingsActivity::class.java)) }
             onShowLog = { showSystemLog() }
+            onSendSigns = { sendSigns() }
             onAutoCalib = {
                 if (Pipeline.calibRunning) Pipeline.cancelAutoCalib() else { Pipeline.startAutoCalib(); togglePanel() }
             }
@@ -267,6 +268,34 @@ class MainActivity : AppCompatActivity() {
             val sys = CrashLog.systemCrashes(onlyNew = true)
             val all = listOfNotNull(report, sys?.let { "Log systemu:\n$it" }).joinToString("\n\n")
             if (all.isNotBlank()) runOnUiThread { if (!isFinishing) showCrashReport(all) }
+        }
+    }
+
+    /** zebrane zdjęcia znaków → ZIP → Dysk Google / udostępnij */
+    private fun sendSigns() {
+        kotlin.concurrent.thread(name = "signs-zip") {
+            val n = SignCollector.count(this)
+            if (n == 0) { runOnUiThread { android.widget.Toast.makeText(this, "Brak zebranych znaków – jeździj z kamerką FV i włączonym zbieraniem", android.widget.Toast.LENGTH_LONG).show() }; return@thread }
+            val z = try { SignCollector.zip(this) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (z == null) { android.widget.Toast.makeText(this, "Nie udało się spakować zdjęć", android.widget.Toast.LENGTH_LONG).show(); return@runOnUiThread }
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Zebrane znaki: $n")
+                    .setMessage("Spakowane do ${z.name} (${z.length() / 1024} KB). Wyślij na Dysk Google albo gdziekolwiek – potem możesz wyczyścić folder.")
+                    .setPositiveButton("Wyślij") { _, _ ->
+                        val uri = try { androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", z) } catch (e: Exception) { null }
+                        if (uri == null) { android.widget.Toast.makeText(this, "Nie mogę udostępnić pliku", android.widget.Toast.LENGTH_LONG).show(); return@setPositiveButton }
+                        val send = Intent(Intent.ACTION_SEND).setType("application/zip")
+                            .putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_SUBJECT, "CarOS ADAS – znaki")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        send.clipData = android.content.ClipData.newRawUri(z.name, uri)
+                        try { startActivity(Intent.createChooser(send, "Wyślij znaki").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) } catch (_: Exception) {}
+                    }
+                    .setNeutralButton("Wyczyść folder") { _, _ -> SignCollector.clear(this); z.delete() }
+                    .setNegativeButton("Zamknij", null)
+                    .show()
+            }
         }
     }
 

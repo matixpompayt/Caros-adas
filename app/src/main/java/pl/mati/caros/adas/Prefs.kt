@@ -26,6 +26,8 @@ class Prefs(ctx: Context) {
     /** kąt widzenia liczony sam z ruchu kresek i prędkości z auta */
     var autoFov by b("autoFov", true)
     var autoBonnet by b("autoBonnet", true)
+    /** zapisuj zdjęcia mijanych znaków ostrzegawczych (do nauki rozpoznawania) */
+    var collectSigns by b("collectSigns", true)
     var camHeight by f("camHeight", 1.35f)  // wysokość kamery nad drogą [m]
     var camOffset by f("camOffset", 0f)     // przesunięcie kamery w prawo od środka auta [m]
 

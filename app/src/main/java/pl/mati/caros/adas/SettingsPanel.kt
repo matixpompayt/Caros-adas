@@ -39,6 +39,7 @@ class SettingsPanel(
     var onModelChange: () -> Unit = {}
     var onOpenRecordings: () -> Unit = {}
     var onShowLog: () -> Unit = {}
+    var onSendSigns: () -> Unit = {}
     private val calibStatus = TextView(ctx).apply { setTextColor(Ui.MUTED); setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f); visibility = View.GONE }
     private val calibBtn = button(ctx, primary = false)
     private val detInfo = TextView(ctx).apply { setTextColor(Ui.DIM); setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f) }
@@ -104,6 +105,10 @@ class SettingsPanel(
         section("Znaki", "Kamera czyta ograniczenia prędkości (czerwone koło z liczbą) i znak STOP. Ograniczenie obowiązuje do następnego znaku.") {
             toggle(it, "Rozpoznawanie znaków (ograniczenia, teren zabudowany)", p::signs)
             toggle(it, "Mów nowe ograniczenie", p::announceLimit)
+            toggle(it, "Zbieraj zdjęcia znaków ostrzegawczych (do nauki „Uwaga piesi”)", p::collectSigns)
+            it.addView(button(context, primary = false).apply {
+                text = "Wyślij zebrane znaki…"; setOnClickListener { onSendSigns() }
+            }, LinearLayout.LayoutParams(-1, px(48)).apply { topMargin = px(8) })
             toggle(it, "Ostrzegaj przy przekroczeniu", p::speeding)
             slider(it, "Tolerancja", p::speedTol, 0f, 20f, 5f) { v -> "+${v.roundToInt()} km/h" }
             toggle(it, "Znak STOP", p::stopSign)

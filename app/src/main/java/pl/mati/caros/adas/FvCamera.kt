@@ -42,6 +42,29 @@ class FvCamera(
     @Volatile var analyze = true
     /** surowe klatki JPEG z podglądu na żywo (nagrywanie w radiu); null = nie nagrywamy */
     @Volatile var onJpeg: ((ByteArray, Int, Int) -> Unit)? = null
+
+    /** trzymaj kopię ostatniej klatki JPEG w pełnej rozdzielczości (do wycinania znaków) */
+    @Volatile var keepJpeg = false
+    private val jpegLock = Any()
+    private var lastJpeg = ByteArray(0)
+    private var lastJpegLen = 0
+
+    /**
+     * Wycinek z ostatniej klatki w pełnej rozdzielczości (1280×720). Prostokąt w pikselach klatki do analizy
+     * (640×360 – JPEG dekodowany z inSampleSize 2), więc mnożymy ×2. null, gdy brak klatki.
+     */
+    fun cropFull(x0: Int, y0: Int, x1: Int, y1: Int): Bitmap? = synchronized(jpegLock) {
+        if (lastJpegLen <= 0) return null
+        try {
+            @Suppress("DEPRECATION")
+            val dec = android.graphics.BitmapRegionDecoder.newInstance(lastJpeg, 0, lastJpegLen, false) ?: return null
+            try {
+                val r = android.graphics.Rect(x0 * 2, y0 * 2, x1 * 2, y1 * 2)
+                if (!r.intersect(0, 0, dec.width, dec.height) || r.width() < 4 || r.height() < 4) return null
+                dec.decodeRegion(r, null)
+            } finally { dec.recycle() }
+        } catch (_: Throwable) { null }
+    }
     private val io = java.util.concurrent.locks.ReentrantLock()
 
     private val usb = ctx.getSystemService(Context.USB_SERVICE) as UsbManager
@@ -168,6 +191,12 @@ class FvCamera(
                 while (start < 64 && !(data[start] == 0xFF.toByte() && data[start + 1] == 0xD8.toByte())) start++
                 if (start >= 64) continue
                 if (analyze) onJpeg?.invoke(data, start, len - start)
+                if (analyze && keepJpeg) synchronized(jpegLock) {
+                    val n = len - start
+                    if (lastJpeg.size < n) lastJpeg = ByteArray(n + 65536)
+                    System.arraycopy(data, start, lastJpeg, 0, n)
+                    lastJpegLen = n
+                }
                 bi = (bi + 1) % bmps.size
                 opts.inBitmap = bmps[bi]
                 val bmp = try {

@@ -90,6 +90,11 @@ object Pipeline {
     private val limitLogic = pl.mati.caros.adas.core.LimitLogic()
     private val areaSigns = pl.mati.caros.adas.core.AreaSigns()
     private val endSigns = pl.mati.caros.adas.core.EndSigns()
+    /** znaki ostrzegawcze – na razie zbieranie zdjęć (SignCollector) */
+    private val warnSigns = pl.mati.caros.adas.core.WarnSigns()
+    private var warnCrop: android.graphics.Bitmap? = null
+    private var warnCropFull = false
+    private var warnFrame = 0
     private val roadKind = pl.mati.caros.adas.core.RoadKind()
     private var lastBlueLimit: pl.mati.caros.adas.core.BlueSign? = null
     private var lastBlueAt = 0L
@@ -433,6 +438,24 @@ object Pipeline {
         }
     }
 
+    /** wycinek NV21 → bitmapa (gdy nie ma pełnej klatki, np. kamera telefonu) */
+    private fun cropNv21(nv21: ByteArray, w: Int, h: Int, x0: Int, y0: Int, x1: Int, y1: Int): android.graphics.Bitmap? {
+        val cw = x1 - x0; val ch = y1 - y0
+        if (cw < 4 || ch < 4) return null
+        val px = IntArray(cw * ch)
+        val frame = w * h
+        for (y in 0 until ch) for (x in 0 until cw) {
+            val sx = x0 + x; val sy = y0 + y
+            val yy = (nv21[sy * w + sx].toInt() and 0xFF) - 16
+            val uvi = frame + (sy shr 1) * w + (sx and 1.inv())
+            val v = (nv21[uvi].toInt() and 0xFF) - 128; val u = (nv21[uvi + 1].toInt() and 0xFF) - 128
+            val c = 1192 * yy.coerceAtLeast(0)
+            val r = ((c + 1634 * v) shr 10).coerceIn(0, 255); val g = ((c - 833 * v - 400 * u) shr 10).coerceIn(0, 255); val bl = ((c + 2066 * u) shr 10).coerceIn(0, 255)
+            px[y * cw + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+        return android.graphics.Bitmap.createBitmap(px, cw, ch, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+
     /** kamerka FV, gdy działa */
     val fvCamera: FvCamera? get() = fv?.takeIf { it.running }
     @Volatile var lastLockAt = 0L
@@ -733,6 +756,27 @@ object Pipeline {
                             })
                         }
                     }
+                }
+            }
+            // zdjęcia znaków ostrzegawczych do nauki (tylko prawdziwa jazda)
+            val fvc = fv
+            fvc?.keepJpeg = prefs.collectSigns
+            if (prefs.collectSigns && (active == "fv" || active == "camera") && (warnSigns.tracking || warnFrame++ % 2 == 0)) {
+                when (val e = warnSigns.process(nv21, w, h, t0)) {
+                    is pl.mati.caros.adas.core.WarnSigns.Event.Best -> {
+                        val b = e.hit; val m = b.width / 2
+                        val x0 = (b.left - m).coerceAtLeast(0); val y0 = (b.top - m).coerceAtLeast(0)
+                        val x1 = (b.right + m).coerceAtMost(w); val y1 = (b.bottom + m).coerceAtMost(h)
+                        val full = if (active == "fv") fvc?.cropFull(x0, y0, x1, y1) else null
+                        warnCrop?.recycle()
+                        warnCrop = full ?: cropNv21(nv21, w, h, x0, y0, x1, y1)
+                        warnCropFull = full != null
+                    }
+                    is pl.mati.caros.adas.core.WarnSigns.Event.Done -> {
+                        warnCrop?.let { SignCollector.save(app, it, e.hit.width * (if (warnCropFull) 2 else 1), warnCropFull) }
+                        warnCrop = null
+                    }
+                    null -> {}
                 }
             }
             // droga dwujezdniowa z ruchu aut (tylko prawdziwa jazda)
