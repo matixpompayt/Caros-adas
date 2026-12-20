@@ -61,6 +61,7 @@ class SettingsReceiver : BroadcastReceiver() {
         "recStamp" -> p.recStamp = v
         "autoFov" -> p.autoFov = v
         "autoBonnet" -> p.autoBonnet = v
+        "alerts" -> p.alerts = v
         "collectSigns" -> p.collectSigns = v
         "islands" -> p.islands = v
         "crosswalks" -> p.crosswalks = v
@@ -90,7 +91,7 @@ class SettingsReceiver : BroadcastReceiver() {
         const val REPLY = "pl.mati.caros.adas.SETTINGS"
         const val LOCK = "pl.mati.caros.adas.LOCK"
         const val GET_RECORDINGS = "pl.mati.caros.adas.GET_RECORDINGS"
-        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign", "curves", "islands", "crosswalks", "recStamp", "autoFov", "autoBonnet", "collectSigns")
+        val KEYS_BOOL = listOf("fcw", "ldw", "smartLaneChange", "headway", "pedestrians", "cutIn", "stopGo", "goReminder", "greenLight", "voice", "gpu", "lockOnCollision", "lockOnBrake", "phoneRecord", "signs", "announceLimit", "speeding", "stopSign", "curves", "islands", "crosswalks", "recStamp", "autoFov", "autoBonnet", "collectSigns", "alerts")
         val KEYS_FLOAT = listOf("fcwTtc", "ldwMinKmh", "speedTol", "segmentMin", "loopGb", "curveTol")
         val KEYS_STR = listOf("nightMode", "model", "source")
 
@@ -104,7 +105,7 @@ class SettingsReceiver : BroadcastReceiver() {
                 .put("phoneRecord", p.phoneRecord).put("segmentMin", p.segmentMin.toDouble()).put("loopGb", p.loopGb.toDouble())
                 .put("signs", p.signs).put("announceLimit", p.announceLimit).put("speeding", p.speeding)
                 .put("speedTol", p.speedTol.toDouble()).put("stopSign", p.stopSign)
-                .put("recStamp", p.recStamp).put("autoFov", p.autoFov).put("autoBonnet", p.autoBonnet).put("collectSigns", p.collectSigns).put("hfov", p.hfov.toDouble()).put("curves", p.curves).put("curveTol", p.curveTol.toDouble()).put("islands", p.islands).put("crosswalks", p.crosswalks)
+                .put("recStamp", p.recStamp).put("autoFov", p.autoFov).put("autoBonnet", p.autoBonnet).put("collectSigns", p.collectSigns).put("alerts", p.alerts).put("hfov", p.hfov.toDouble()).put("curves", p.curves).put("curveTol", p.curveTol.toDouble()).put("islands", p.islands).put("crosswalks", p.crosswalks)
                 .put("fcwTtc", p.fcwTtc.toDouble()).put("ldwMinKmh", p.ldwMinKmh.toDouble())
                 .put("nightMode", p.nightMode).put("model", p.model).put("source", p.source)
             try {

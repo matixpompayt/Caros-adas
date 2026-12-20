@@ -804,13 +804,18 @@ object Pipeline {
                 }
             }
             val sign = if (road && blue?.sign?.forLimit == false) blue else null
-            val st = engine.update(t0, kmh, ln, dets, c, cfg, limit, curve, marks, sign)
+            val stRaw = engine.update(t0, kmh, ln, dets, c, cfg, limit, curve, marks, sign)
+            // ostrzeżenia wyłączone (kafelek w CAR OS): bez dźwięku i bez komunikatów na ekranie,
+            // ale wykrywanie, blokowanie nagrań przy kolizji i statystyki jazdy działają dalej
+            alerts.muted = !prefs.alerts
+            val st = if (prefs.alerts) stRaw else pl.mati.caros.adas.core.AdasState(stRaw.lead, stRaw.vulnerable, stRaw.light,
+                emptySet(), emptySet(), stRaw.leftGapM, stRaw.rightGapM, stRaw.curve, stRaw.marks, stRaw.sign)
             if (st.fired.isNotEmpty()) alerts.play(st.fired)
             if (active != "video") {
-                if (prefs.lockOnCollision && (Alert.FCW in st.fired || Alert.CUT_IN in st.fired)) lockClip("ostrzeżenie o kolizji")
+                if (prefs.lockOnCollision && (Alert.FCW in stRaw.fired || Alert.CUT_IN in stRaw.fired)) lockClip("ostrzeżenie o kolizji")
                 checkBraking(t0, kmh)
             }
-            if (active != "video") trips?.update(t0, kmh, st)
+            if (active != "video") trips?.update(t0, kmh, stRaw)
 
             fpsN++
             if (t0 - fpsT >= 1000) { fps = fpsN * 1000f / (t0 - fpsT).coerceAtLeast(1); fpsN = 0; fpsT = t0 }

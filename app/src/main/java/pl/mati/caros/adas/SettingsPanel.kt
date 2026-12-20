@@ -90,6 +90,7 @@ class SettingsPanel(
             slider(it, "Przesunięcie kamery (+ w prawo)", p::camOffset, -0.6f, 0.6f, 0.01f) { v -> "${(v * 100).roundToInt()} cm" }
         }
         section("Ostrzeżenia", null) {
+            toggle(it, "Ostrzeżenia włączone (dźwięk, głos, komunikaty) – wyłączone: kamera dalej nagrywa", p::alerts)
             toggle(it, "Ostrzeganie przed kolizją", p::fcw)
             slider(it, "Czułość – czas do zderzenia", p::fcwTtc, 1.2f, 3.5f, 0.1f) { v -> String.format("%.1f s", v).replace('.', ',') }
             toggle(it, "Pilnowanie pasa", p::ldw)
@@ -102,7 +103,7 @@ class SettingsPanel(
             toggle(it, "Przypomnij „Ruszaj”, gdy dalej stoisz", p::goReminder)
             toggle(it, "Zielone światło – ruszaj", p::greenLight)
         }
-        section("Znaki", "Kamera czyta ograniczenia prędkości (czerwone koło z liczbą) i znak STOP. Ograniczenie obowiązuje do następnego znaku.") {
+        section("Znaki", "Kamera czyta ograniczenia prędkości, teren zabudowany, autostradę/ekspresową, strefy i koniec ograniczenia. Znak z liczbą obowiązuje do skrzyżowania (skręt).") {
             toggle(it, "Rozpoznawanie znaków (ograniczenia, teren zabudowany)", p::signs)
             toggle(it, "Mów nowe ograniczenie", p::announceLimit)
             toggle(it, "Zbieraj zdjęcia znaków ostrzegawczych (do nauki „Uwaga piesi”)", p::collectSigns)

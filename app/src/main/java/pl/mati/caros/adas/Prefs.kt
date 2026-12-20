@@ -26,6 +26,8 @@ class Prefs(ctx: Context) {
     /** kąt widzenia liczony sam z ruchu kresek i prędkości z auta */
     var autoFov by b("autoFov", true)
     var autoBonnet by b("autoBonnet", true)
+    /** ostrzeżenia (dźwięk, głos, komunikaty) – wyłączane kafelkiem w CAR OS; nagrywanie działa dalej */
+    var alerts by b("alerts", true)
     /** zapisuj zdjęcia mijanych znaków ostrzegawczych (do nauki rozpoznawania) */
     var collectSigns by b("collectSigns", true)
     var camHeight by f("camHeight", 1.35f)  // wysokość kamery nad drogą [m]

@@ -24,9 +24,12 @@ class AlertPlayer(ctx: Context) {
     }
 
     var voice = true
+    /** ostrzeżenia wyłączone (kafelek w CAR OS) – cisza, kamera i nagrywanie działają dalej */
+    @Volatile var muted = false
 
     /** gra najważniejszy z alertów */
     fun play(fired: Set<Alert>) {
+        if (muted) return
         val a = fired.maxByOrNull { it.priority } ?: return
         main.post {
             when (a) {
@@ -66,6 +69,7 @@ class AlertPlayer(ctx: Context) {
 
     /** sam komunikat głosowy (np. nowe ograniczenie) */
     fun say(text: String) {
+        if (muted) return
         main.post {
             tone?.startTone(ToneGenerator.TONE_PROP_ACK, 150)
             if (voice && ttsReady) main.postDelayed({ tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "adas-say") }, 250)
